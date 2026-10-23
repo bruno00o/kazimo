@@ -9,6 +9,10 @@ export interface Strings {
   dialAnswer: string;
   dialDecline: string;
   dialHangUp: string;
+  dialCall: string;
+  dialBack: string;
+  dialShowMessage: string;
+  dialNextMessage: string;
 }
 
 const en: Strings = {
@@ -22,6 +26,10 @@ const en: Strings = {
   dialAnswer: "Answer",
   dialDecline: "Decline",
   dialHangUp: "Hang up",
+  dialCall: "Call {name}",
+  dialBack: "Back",
+  dialShowMessage: "Show message",
+  dialNextMessage: "Next message",
 };
 
 const fr: Strings = {
@@ -35,6 +43,10 @@ const fr: Strings = {
   dialAnswer: "Décrocher",
   dialDecline: "Refuser",
   dialHangUp: "Raccrocher",
+  dialCall: "Appeler {name}",
+  dialBack: "Retour",
+  dialShowMessage: "Voir le message",
+  dialNextMessage: "Message suivant",
 };
 
 const ptPT: Strings = {
@@ -48,6 +60,10 @@ const ptPT: Strings = {
   dialAnswer: "Atender",
   dialDecline: "Recusar",
   dialHangUp: "Desligar",
+  dialCall: "Ligar {name}",
+  dialBack: "Voltar",
+  dialShowMessage: "Ver mensagem",
+  dialNextMessage: "Mensagem seguinte",
 };
 
 const es: Strings = {
@@ -61,6 +77,10 @@ const es: Strings = {
   dialAnswer: "Contestar",
   dialDecline: "Rechazar",
   dialHangUp: "Colgar",
+  dialCall: "Llamar a {name}",
+  dialBack: "Volver",
+  dialShowMessage: "Ver mensaje",
+  dialNextMessage: "Siguiente mensaje",
 };
 
 const byLang: Record<string, Strings> = { en, fr, es, pt: ptPT, "pt-PT": ptPT };

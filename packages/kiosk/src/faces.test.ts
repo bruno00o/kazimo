@@ -1,0 +1,66 @@
+import { describe, expect, test } from "bun:test";
+import { emptyActivity, withMissed, withUnread } from "./activity";
+import { type FaceRoom, faceEntries, faceMarkers, faceName, focusAfter } from "./faces";
+
+const SELF = "@kazimo:home";
+
+const direct = (roomId: string, peer: string, lastActive: number): FaceRoom => ({
+  roomId,
+  isControl: false,
+  memberIds: [SELF, peer],
+  lastActive,
+});
+
+describe("faces", () => {
+  test("one face per direct room, most recent exchange first", () => {
+    const entries = faceEntries(
+      [direct("!rui", "@rui", 10), direct("!maria", "@maria", 30), direct("!ines", "@ines", 20)],
+      SELF,
+      new Set(),
+    );
+    expect(entries.map((entry) => entry.userId)).toEqual(["@maria", "@ines", "@rui"]);
+  });
+
+  test("the group room, the control room and removed contacts are not faces", () => {
+    const entries = faceEntries(
+      [
+        direct("!rui", "@rui", 10),
+        { roomId: "!group", isControl: false, memberIds: [SELF, "@rui", "@maria"], lastActive: 50 },
+        { roomId: "!control", isControl: true, memberIds: [SELF, "@admin"], lastActive: 40 },
+        direct("!gone", "@gone", 60),
+      ],
+      SELF,
+      new Set(["@gone"]),
+    );
+    expect(entries.map((entry) => entry.roomId)).toEqual(["!rui"]);
+  });
+
+  test("one face per person, through their liveliest room", () => {
+    const entries = faceEntries([direct("!old", "@rui", 5), direct("!new", "@rui", 9)], SELF, new Set());
+    expect(entries).toEqual([{ userId: "@rui", roomId: "!new", lastActive: 9 }]);
+  });
+
+  test("one detent moves one face and stops at both ends", () => {
+    expect(focusAfter(0, 1, 3)).toBe(1);
+    expect(focusAfter(1, 1, 3)).toBe(2);
+    expect(focusAfter(2, 1, 3)).toBe(2);
+    expect(focusAfter(2, -1, 3)).toBe(1);
+    expect(focusAfter(0, -1, 3)).toBe(0);
+    expect(focusAfter(0, 1, 1)).toBe(0);
+  });
+
+  test("markers show a pending missed call or unread message for that person only", () => {
+    let activity = withMissed(emptyActivity(), { userId: "@maria", from: "Maria", timestamp: 1 });
+    activity = withUnread(activity, { userId: "@rui", from: "Rui", kind: "text", body: "Olá", timestamp: 2 });
+    expect(faceMarkers(activity, "@maria")).toEqual({ missed: true, unread: false });
+    expect(faceMarkers(activity, "@rui")).toEqual({ missed: false, unread: true });
+    expect(faceMarkers(activity, "@ines")).toEqual({ missed: false, unread: false });
+    expect(faceMarkers(undefined, "@rui")).toEqual({ missed: false, unread: false });
+  });
+
+  test("a name chosen by the family wins, otherwise the first name", () => {
+    expect(faceName("Tia Rosa", "Rosa Maria Silva")).toBe("Tia Rosa");
+    expect(faceName(undefined, "Rui Silva")).toBe("Rui");
+    expect(faceName(undefined, "@rui:home")).toBe("@rui:home");
+  });
+});

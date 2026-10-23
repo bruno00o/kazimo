@@ -72,7 +72,7 @@ export type KioskState =
   | { kind: "in-call"; caller: Person }
   | { kind: "message"; from: Person; text?: string; photo?: PhotoRef }
   | { kind: "degraded"; reason: string }
-  | { kind: "faces"; people: Person[]; focused: number }
+  | { kind: "faces"; people: Person[]; focused: number; activity?: ActivitySummary }
   | { kind: "assistant"; tree: A2uiNode };
 
 export interface UnreadItem {

@@ -30,6 +30,11 @@ export const withoutUnreadFrom = (activity: ActivitySummary, userId: string): Ac
   unread: activity.unread.filter((item) => item.userId !== userId),
 });
 
+export const withoutUnreadItem = (activity: ActivitySummary, item: UnreadItem): ActivitySummary => ({
+  ...activity,
+  unread: activity.unread.filter((candidate) => candidate !== item),
+});
+
 export const cleared = (activity: ActivitySummary, what: "unread" | "missed"): ActivitySummary => ({
   ...activity,
   [what]: [],

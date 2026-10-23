@@ -51,6 +51,7 @@ export const tokens = {
   fade: {
     inMs: 1000,
     outMs: 5000,
+    stepMs: 400,
   },
   breath: {
     idleMs: 9000,

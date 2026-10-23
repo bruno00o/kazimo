@@ -6,6 +6,7 @@ import {
   withMissed,
   withoutMissedFrom,
   withoutUnreadFrom,
+  withoutUnreadItem,
   withRinging,
   withUnread,
 } from "./activity";
@@ -56,6 +57,19 @@ describe("activity", () => {
     const badge = badgeFor(activity);
     expect(badge?.unread).toEqual([{ name: "Rui", count: 2 }]);
     expect(badge?.missed).toEqual([{ name: "Maria", count: 1 }]);
+  });
+
+  test("walking the unread shows them oldest first, each one leaving once shown", () => {
+    let activity = withUnread(emptyActivity(), { ...textFrom("@rui", "Rui"), body: "um" });
+    activity = withUnread(activity, { ...textFrom("@ana", "Ana"), body: "dois" });
+    activity = withUnread(activity, { ...textFrom("@rui", "Rui"), body: "um" });
+    const shown: (string | null)[] = [];
+    for (let item = activity.unread[0]; item; item = activity.unread[0]) {
+      shown.push(`${item.from} ${item.body}`);
+      activity = withoutUnreadItem(activity, item);
+    }
+    expect(shown).toEqual(["Rui um", "Ana dois", "Rui um"]);
+    expect(badgeFor(activity)).toBeNull();
   });
 
   test("no badge when nothing pending", () => {

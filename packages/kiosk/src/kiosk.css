@@ -549,9 +549,64 @@
   transition: opacity calc(var(--kz-fade-outMs) * 1ms) ease;
 }
 
+.face {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4vh;
+  z-index: 1;
+  animation: layer-fade-in calc(var(--kz-fade-stepMs) * 1ms) ease both;
+}
+
+.face-portrait {
+  position: relative;
+}
+
+.face-markers {
+  position: absolute;
+  right: 1vh;
+  bottom: 1vh;
+  display: flex;
+  gap: 1.2vh;
+}
+
+.face-marker {
+  width: 9vh;
+  height: 9vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--kz-radius-round);
+  background: var(--kz-color-blue);
+  color: var(--kz-color-onAccent);
+  box-shadow: var(--kz-color-shadow);
+}
+
+.face-marker svg {
+  width: 4.6vh;
+  height: 4.6vh;
+}
+
+.face-neighbour {
+  position: fixed;
+  top: calc(50% - 8vh);
+  opacity: 0.35;
+  transform: translateY(-50%);
+  transition: opacity calc(var(--kz-fade-stepMs) * 1ms) ease;
+}
+
+.face-neighbour-previous {
+  left: -8vh;
+}
+
+.face-neighbour-next {
+  right: -8vh;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .aurora,
   .ring,
+  .face,
   .layer {
     animation: none;
   }

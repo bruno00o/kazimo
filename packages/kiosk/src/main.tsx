@@ -1,8 +1,9 @@
-import type { A2uiNode, KioskState } from "@kazimo/shared";
+import type { A2uiNode, ActivitySummary, KioskState, Person } from "@kazimo/shared";
 import { tokens } from "@kazimo/shared";
 import { EarOff } from "lucide-react";
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { focusAfter } from "./faces";
 import { screenAsleep } from "./presence";
 import { AssistantScreen, PairingScreen, ScreenFor } from "./screens";
 import { KioskStateProvider, useKioskState } from "./state";
@@ -51,6 +52,19 @@ const ASSISTANT_FIXTURE: A2uiNode = {
   ],
 };
 
+const FACES_FIXTURE: Person[] = [
+  { userId: "@rui", displayName: "Rui", avatarUrl: null },
+  { userId: "@maria", displayName: "Maria", avatarUrl: null },
+  { userId: "@ines", displayName: "Inês", avatarUrl: null },
+  { userId: "@tiago", displayName: "Tiago", avatarUrl: null },
+];
+
+const FACES_ACTIVITY: ActivitySummary = {
+  unread: [{ userId: "@rui", from: "Rui", kind: "text", body: "Bom dia!", timestamp: 0 }],
+  missed: [{ userId: "@maria", from: "Maria", timestamp: 0 }],
+  ringing: null,
+};
+
 const FORCED: Record<string, KioskState> = {
   idle: IDLE,
   badge: {
@@ -76,6 +90,7 @@ const FORCED: Record<string, KioskState> = {
     text: "Thinking of you, see you Sunday!",
   },
   degraded: { kind: "degraded", reason: "dev" },
+  faces: { kind: "faces", people: FACES_FIXTURE, focused: 0, activity: FACES_ACTIVITY },
   assistant: { kind: "assistant", tree: ASSISTANT_FIXTURE },
 };
 
@@ -92,6 +107,8 @@ function FadeStack({ state }: { state: KioskState }) {
     setLayers((prev) => {
       const last = prev[prev.length - 1];
       if (last?.state === state) return prev;
+      if (last?.state.kind === "faces" && state.kind === "faces")
+        return [...prev.slice(0, -1), { ...last, state }];
       return [...prev, { key: (last?.key ?? 0) + 1, state }].slice(-MAX_LAYERS);
     });
     const timer = setTimeout(() => setLayers((prev) => prev.slice(-1)), tokens.fade.inMs);
@@ -169,14 +186,33 @@ function NoisyOverlay() {
   );
 }
 
+function useFixtureFocus(enabled: boolean, count: number) {
+  const [focused, setFocused] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code === "ArrowRight") setFocused((at) => focusAfter(at, 1, count));
+      if (event.code === "ArrowLeft") setFocused((at) => focusAfter(at, -1, count));
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [enabled, count]);
+  return focused;
+}
+
+const withFixtureFocus = (state: KioskState, focused: number): KioskState =>
+  state.kind === "faces" ? { ...state, focused } : state;
+
 function App() {
   const { state, night, presence, noisy, config, paired } = useKioskState();
+  const fixtureFocus = useFixtureFocus(forced === "faces", FACES_FIXTURE.length);
+  const fixture = useMemo(() => withFixtureFocus(FORCED[forced ?? ""] ?? IDLE, fixtureFocus), [fixtureFocus]);
   if (forced === "gallery") return <GalleryScreen />;
   if (forced === "pairing")
     return <PairingScreen userId={PAIRING_FIXTURE.userId} code={PAIRING_FIXTURE.code} />;
   if (config?.pairing && paired === false)
     return <PairingScreen userId={config.userId} code={config.pairing.code} />;
-  const shown = forced ? (state.kind === "assistant" ? state : (FORCED[forced] ?? IDLE)) : state;
+  const shown = forced ? (state.kind === "assistant" ? state : fixture) : state;
   const veiled = shown.kind === "idle" && screenAsleep(night, presence);
   return (
     <>

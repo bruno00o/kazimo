@@ -5,6 +5,7 @@ import { toString as qrToString } from "qrcode";
 import { useEffect, useState } from "react";
 import { A2uiView, ICONS } from "./a2ui";
 import { type BadgeGroup, badgeFor } from "./activity";
+import { faceMarkers } from "./faces";
 import { stringsFor } from "./i18n";
 import { useKioskState } from "./state";
 
@@ -186,6 +187,59 @@ export function InCallScreen({ children }: { children?: React.ReactNode }) {
   );
 }
 
+const FACE_SIZE = "46vh";
+const NEIGHBOUR_SIZE = "24vh";
+
+function FaceNeighbour({ person, side }: { person: Person | undefined; side: "previous" | "next" }) {
+  if (!person) return null;
+  return (
+    <div className={`face-neighbour face-neighbour-${side}`}>
+      <Avatar person={person} size={NEIGHBOUR_SIZE} />
+    </div>
+  );
+}
+
+export function FacesScreen({
+  people,
+  focused,
+  activity,
+}: {
+  people: Person[];
+  focused: number;
+  activity?: ActivitySummary;
+}) {
+  const person = people[focused];
+  if (!person) return null;
+  const markers = faceMarkers(activity, person.userId);
+  return (
+    <div className="screen theme-light">
+      <Aurora periodMs={tokens.breath.idleMs} />
+      <FaceNeighbour person={people[focused - 1]} side="previous" />
+      <FaceNeighbour person={people[focused + 1]} side="next" />
+      <div key={person.userId} className="face">
+        <div className="face-portrait">
+          <Avatar person={person} size={FACE_SIZE} />
+          {(markers.missed || markers.unread) && (
+            <div className="face-markers">
+              {markers.missed && (
+                <span className="face-marker">
+                  <Phone fill="currentColor" />
+                </span>
+              )}
+              {markers.unread && (
+                <span className="face-marker">
+                  <MessageSquare fill="currentColor" />
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="name">{person.displayName}</div>
+      </div>
+    </div>
+  );
+}
+
 export function MessageScreen({ from, text, photo }: { from: Person; text?: string; photo?: PhotoRef }) {
   return (
     <div className="screen theme-light">
@@ -286,6 +340,8 @@ export function ScreenFor({ state }: { state: KioskState }) {
       return <MessageScreen from={state.from} text={state.text} photo={state.photo} />;
     case "assistant":
       return <AssistantScreen tree={state.tree} />;
+    case "faces":
+      return <FacesScreen people={state.people} focused={state.focused} activity={state.activity} />;
     case "degraded":
       return (
         <DegradedScreen

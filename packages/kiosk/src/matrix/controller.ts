@@ -20,6 +20,7 @@ import {
   type Presence,
   RING_EVENT_TYPE,
   type RingDevices,
+  type UnreadItem,
 } from "@kazimo/shared";
 import { initAsync as initCryptoWasm } from "@matrix-org/matrix-sdk-crypto-wasm";
 import {
@@ -41,10 +42,14 @@ import {
   withMissed,
   withoutMissedFrom,
   withoutUnreadFrom,
+  withoutUnreadItem,
   withRinging,
   withUnread,
 } from "../activity";
-import { type Strings, stringsFor } from "../i18n";
+import { dialIntentFor, dialLabelsFor } from "../dial";
+import { type FaceEntry, faceEntries, faceName, focusAfter } from "../faces";
+import { stringsFor } from "../i18n";
+import { createIdleReturn, returnsToIdle } from "../idle";
 import { isNightAt } from "../night";
 import { mayAutoAnswer, mayInterrupt } from "../presence";
 import { playConnected, playEnded, playMessage, startRinging, stopRinging } from "../sounds";
@@ -115,12 +120,14 @@ export interface KioskHandle {
 }
 
 const INTERRUPTIBLE_MODES = new Set<KioskState["kind"]>(["idle", "message", "assistant"]);
+const USER_DRIVEN_MODES = new Set<KioskState["kind"]>([...INTERRUPTIBLE_MODES, "faces"]);
 
-const dialLabelsFor = (kind: KioskState["kind"], strings: Strings): [string, string] => {
-  if (kind === "incoming-call") return [strings.dialAnswer, strings.dialDecline];
-  if (kind === "in-call") return ["", strings.dialHangUp];
-  return ["", ""];
-};
+interface UnreadPayload {
+  room: Room;
+  event: MatrixEvent;
+  sender: string;
+  photo: PhotoRef | null;
+}
 
 function waitForElement(id: string, timeoutMs = 2000): Promise<HTMLElement | null> {
   return new Promise((resolve) => {
@@ -221,6 +228,12 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     let photoIndex = 0;
     let activity = emptyActivity();
     const pendingReads = new Map<string, MatrixEvent>();
+    const unreadPayloads = new WeakMap<UnreadItem, UnreadPayload>();
+    let faceRooms: string[] = [];
+    let facePeople: Person[] = [];
+    let focusedFace = 0;
+    const faceAvatars = new Map<string, string>();
+    let outgoingCallee: { roomId: string; userId: string } | null = null;
     let night = isNightAt(new Date(), config.nightStartHour, config.nightEndHour);
     let ringing: { roomId: string; sender: string; caller: Person } | null = null;
     let controlRoomId: string | null = null;
@@ -295,8 +308,12 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
 
     const strings = stringsFor(config.lang);
     let lastDialLabels = "";
-    const reportDialLabels = (kind: KioskState["kind"]) => {
-      const [green, magenta] = dialLabelsFor(kind, strings);
+    const reportDialLabels = () => {
+      const focused = mode === "faces" ? (facePeople[focusedFace]?.displayName ?? null) : null;
+      const [green, magenta] = dialLabelsFor(
+        { mode, unread: activity.unread.length, focusedName: focused },
+        strings,
+      );
       const encoded = `${green}\n${magenta}`;
       if (encoded === lastDialLabels) return;
       lastDialLabels = encoded;
@@ -306,7 +323,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     const show = (state: KioskState) => {
       if (state.kind !== "incoming-call") stopRinging();
       mode = state.kind;
-      reportDialLabels(state.kind);
+      reportDialLabels();
       callbacks.setState(state);
     };
 
@@ -318,10 +335,16 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       });
     };
 
+    const showFaces = () => {
+      show({ kind: "faces", people: facePeople, focused: focusedFace, activity });
+    };
+
     const setActivity = (next: ActivitySummary) => {
       activity = next;
       callbacks.reportActivity(activity);
       if (mode === "idle") showIdle();
+      else if (mode === "faces") showFaces();
+      else reportDialLabels();
     };
 
     callbacks.setNight(night);
@@ -346,11 +369,24 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       };
     };
 
-    const scheduleIdleReturn = () => {
-      later(() => {
-        if (mode === "message" || mode === "assistant") showIdle();
-      }, config.idleReturnSeconds * 1000);
-    };
+    const idleReturn = createIdleReturn(
+      (fn, ms) => {
+        const timer = setTimeout(() => {
+          timers.delete(timer);
+          fn();
+        }, ms);
+        timers.add(timer);
+        return () => {
+          clearTimeout(timer);
+          timers.delete(timer);
+        };
+      },
+      config.idleReturnSeconds * 1000,
+      () => {
+        if (!stopped && returnsToIdle(mode)) showIdle();
+      },
+    );
+    const scheduleIdleReturn = idleReturn.arm;
 
     assistantSink = (tree) => {
       if (stopped) return;
@@ -358,12 +394,13 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         if (mode === "assistant") showIdle();
         return;
       }
-      if (!INTERRUPTIBLE_MODES.has(mode)) return;
+      if (!USER_DRIVEN_MODES.has(mode)) return;
       show({ kind: "assistant", tree });
       scheduleIdleReturn();
     };
 
     const endCall = () => {
+      outgoingCallee = null;
       if (stopped || mode !== "in-call") return;
       playEnded();
       showIdle();
@@ -394,7 +431,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     };
 
     const placeCall = async (roomId: string) => {
-      if (stopped || !callHost || callHost.active || !INTERRUPTIBLE_MODES.has(mode)) return;
+      if (stopped || !callHost || callHost.active || !USER_DRIVEN_MODES.has(mode)) return;
       const room = matrix.getRoom(roomId);
       if (room?.getMyMembership() !== "join") return;
       const calleeId = room
@@ -402,7 +439,8 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         .map((member) => member.userId)
         .find((id) => id !== config.userId);
       if (!calleeId) return;
-      await mountCall(room, await personFor(room, calleeId), "start_call_dm");
+      outgoingCallee = { roomId, userId: calleeId };
+      if (!(await mountCall(room, await personFor(room, calleeId), "start_call_dm"))) outgoingCallee = null;
     };
 
     placeCallSink = (roomId) => void placeCall(roomId);
@@ -456,14 +494,115 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
 
     answerSink = answer;
 
-    dialSink = (event) => {
-      if (stopped || event.t !== "button" || event.k !== "press") return;
-      if (mode === "incoming-call") {
-        if (event.b === "green") answer();
-        else decline();
+    const faceRoomViews = () =>
+      joinedRooms().map((room) => ({
+        roomId: room.roomId,
+        isControl: room.currentState.getStateEvents(CONTROL_EVENT_TYPE, "") !== null,
+        memberIds: room.getJoinedMembers().map((member) => member.userId),
+        lastActive: room.getLastActiveTimestamp(),
+      }));
+
+    const currentFaces = () => faceEntries(faceRoomViews(), config.userId, hiddenContacts);
+
+    const avatarMxcOf = (entry: FaceEntry) =>
+      matrix.getRoom(entry.roomId)?.getMember(entry.userId)?.getMxcAvatarUrl() ?? null;
+
+    const facePersonOf = (entry: FaceEntry): Person => {
+      const member = matrix.getRoom(entry.roomId)?.getMember(entry.userId);
+      const mxc = avatarMxcOf(entry);
+      return {
+        userId: entry.userId,
+        displayName: faceName(namedContacts.get(entry.userId)?.name, member?.name ?? entry.userId),
+        avatarUrl: mxc ? (faceAvatars.get(mxc) ?? null) : null,
+      };
+    };
+
+    const resolveFaceAvatars = async (entries: FaceEntry[]) => {
+      let resolved = false;
+      for (const entry of entries) {
+        const mxc = avatarMxcOf(entry);
+        if (!mxc || faceAvatars.has(mxc)) continue;
+        const url = await plainMediaUrl(matrix, mxc).catch(() => null);
+        if (!url) continue;
+        faceAvatars.set(mxc, url);
+        resolved = true;
+      }
+      if (!resolved || stopped || mode !== "faces") return;
+      const byUser = new Map(entries.map((entry) => [entry.userId, facePersonOf(entry)]));
+      facePeople = facePeople.map((person) => byUser.get(person.userId) ?? person);
+      showFaces();
+    };
+
+    const enterFaces = () => {
+      refreshNamedContacts();
+      const entries = currentFaces();
+      if (entries.length === 0) return;
+      faceRooms = entries.map((entry) => entry.roomId);
+      facePeople = entries.map(facePersonOf);
+      focusedFace = 0;
+      showFaces();
+      scheduleIdleReturn();
+      void resolveFaceAvatars(entries);
+    };
+
+    const moveFace = (step: number) => {
+      scheduleIdleReturn();
+      const next = focusAfter(focusedFace, step, facePeople.length);
+      if (next === focusedFace) return;
+      focusedFace = next;
+      showFaces();
+    };
+
+    const callFace = () => {
+      const roomId = faceRooms[focusedFace];
+      if (roomId) void placeCall(roomId);
+    };
+
+    const showNextUnread = async () => {
+      const item = activity.unread[0];
+      if (!item) return;
+      activity = withoutUnreadItem(activity, item);
+      callbacks.reportActivity(activity);
+      const payload = unreadPayloads.get(item);
+      if (!payload) {
+        show({
+          kind: "message",
+          from: { userId: item.userId, displayName: item.from, avatarUrl: null },
+          text: item.body ?? "",
+        });
+        scheduleIdleReturn();
         return;
       }
-      if (mode === "in-call" && event.b === "magenta") hangUp();
+      await presentMessage(payload.room, payload.event, payload.sender, item.kind, item.body, payload.photo);
+    };
+
+    dialSink = (event) => {
+      if (stopped) return;
+      const intent = dialIntentFor(event, {
+        mode,
+        unread: activity.unread.length,
+        hasFaces: event.t === "wheel" && mode !== "faces" && currentFaces().length > 0,
+      });
+      switch (intent.kind) {
+        case "answer":
+          return answer();
+        case "decline":
+          return decline();
+        case "hang-up":
+          return hangUp();
+        case "enter-faces":
+          return enterFaces();
+        case "move-face":
+          return moveFace(intent.step);
+        case "call-face":
+          return callFace();
+        case "show-unread":
+          return void showNextUnread();
+        case "back-to-idle":
+          return showIdle();
+        case "none":
+          return;
+      }
     };
 
     clearSink = (what) => {
@@ -479,7 +618,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
 
     showPhotosSink = async (userId) => {
       const nothing: PhotosResult = { shown: 0, from: null, timestamp: null };
-      if (stopped || !INTERRUPTIBLE_MODES.has(mode)) return nothing;
+      if (stopped || !USER_DRIVEN_MODES.has(mode)) return nothing;
       const pool = userId ? photos.filter((photo) => photo.sender === userId) : photos;
       const photo = pool.find((candidate) => candidate.sender !== null);
       const sender = photo?.sender;
@@ -538,6 +677,24 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       return messages.reverse();
     };
 
+    const presentMessage = async (
+      room: Room,
+      event: MatrixEvent,
+      sender: string,
+      kind: "text" | "photo",
+      body: string | null,
+      photo: PhotoRef | null,
+    ) => {
+      const from = await personFor(room, sender);
+      if (stopped) return;
+      show(photo ? { kind: "message", from, photo } : { kind: "message", from, text: body ?? "" });
+      playMessage();
+      scheduleIdleReturn();
+      void matrix.sendReadReceipt(event).catch(() => {});
+      if (pendingReads.get(room.roomId) === event) pendingReads.delete(room.roomId);
+      callbacks.announce({ from: from.displayName, kind, body });
+    };
+
     const handleMessage = async (room: Room, event: MatrixEvent) => {
       await matrix.decryptEventIfNeeded(event);
       if (event.getType() !== "m.room.message") return;
@@ -551,27 +708,21 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         return;
       }
 
-      const recordUnread = (kind: "text" | "photo", body: string | null) => {
+      const recordUnread = (kind: "text" | "photo", body: string | null, photo: PhotoRef | null) => {
         pendingReads.set(room.roomId, event);
-        setActivity(
-          withUnread(activity, {
-            userId: sender,
-            from: nameOf(sender, room.getMember(sender)?.name ?? sender),
-            kind,
-            body: body ? body.slice(0, UNREAD_BODY_MAX_CHARS) : null,
-            timestamp: Date.now(),
-          }),
-        );
+        const item: UnreadItem = {
+          userId: sender,
+          from: nameOf(sender, room.getMember(sender)?.name ?? sender),
+          kind,
+          body: body ? body.slice(0, UNREAD_BODY_MAX_CHARS) : null,
+          timestamp: Date.now(),
+        };
+        unreadPayloads.set(item, { room, event, sender, photo });
+        setActivity(withUnread(activity, item));
       };
 
-      const display = async (kind: "text" | "photo", body: string | null, photo?: PhotoRef) => {
-        const from = await personFor(room, sender);
-        show(photo ? { kind: "message", from, photo } : { kind: "message", from, text: body ?? "" });
-        playMessage();
-        scheduleIdleReturn();
-        void matrix.sendReadReceipt(event).catch(() => {});
-        callbacks.announce({ from: from.displayName, kind, body });
-      };
+      const display = (kind: "text" | "photo", body: string | null, photo?: PhotoRef) =>
+        presentMessage(room, event, sender, kind, body, photo ?? null);
 
       if (content.msgtype === "m.image") {
         const photo = await photoFromEvent(matrix, event);
@@ -579,7 +730,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         addPhotos([photo]);
         photoIndex = 0;
         if (!mayInterrupt(night, presence) || !INTERRUPTIBLE_MODES.has(mode)) {
-          recordUnread("photo", photo.caption);
+          recordUnread("photo", photo.caption, photo);
         } else {
           await display("photo", photo.caption, photo);
         }
@@ -589,7 +740,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       if (content.msgtype === "m.text") {
         const body = String(content.body ?? "");
         if (!mayInterrupt(night, presence) || !INTERRUPTIBLE_MODES.has(mode)) {
-          recordUnread("text", body);
+          recordUnread("text", body, null);
         } else {
           await display("text", body);
         }
@@ -794,7 +945,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
 
     matrix.on(ClientEvent.Sync, (syncState) => {
       if (stopped) return;
-      if (String(syncState) === "ERROR" && INTERRUPTIBLE_MODES.has(mode)) {
+      if (String(syncState) === "ERROR" && USER_DRIVEN_MODES.has(mode)) {
         show({ kind: "degraded", reason: "offline" });
       }
       if (String(syncState) === "SYNCING" && mode === "degraded") showIdle();
@@ -817,6 +968,10 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       if (!active) {
         if (ringing && ringing.sender === sender && ringing.roomId === event.getRoomId()) miss();
         return;
+      }
+      if (outgoingCallee?.userId === sender && outgoingCallee.roomId === event.getRoomId()) {
+        outgoingCallee = null;
+        setActivity(withoutMissedFrom(activity, sender));
       }
       if (callHost?.active || mode === "incoming-call" || mode === "in-call") return;
       const roomId = event.getRoomId();
