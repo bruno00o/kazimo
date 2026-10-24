@@ -21,6 +21,8 @@ const MODELS_DIR = new URL("../models/", import.meta.url).pathname;
 
 export const defaultWakeModelPath = `${MODELS_DIR}kazimo.onnx`;
 
+const SINGLE_THREAD_SESSION: InferenceSession.SessionOptions = { intraOpNumThreads: 1, interOpNumThreads: 1 };
+
 export interface WakeModels {
   createDetector(): WakeDetector;
   createVad(): VadStream;
@@ -44,10 +46,10 @@ const singleOutput = (session: InferenceSession, results: InferenceSession.OnnxV
 
 export async function loadWakeModels(wakeModelPath: string): Promise<WakeModels> {
   const [melspec, embedding, wake, vad] = await Promise.all([
-    InferenceSession.create(`${MODELS_DIR}melspectrogram.onnx`),
-    InferenceSession.create(`${MODELS_DIR}embedding_model.onnx`),
-    InferenceSession.create(wakeModelPath),
-    InferenceSession.create(`${MODELS_DIR}silero_vad.onnx`),
+    InferenceSession.create(`${MODELS_DIR}melspectrogram.onnx`, SINGLE_THREAD_SESSION),
+    InferenceSession.create(`${MODELS_DIR}embedding_model.onnx`, SINGLE_THREAD_SESSION),
+    InferenceSession.create(wakeModelPath, SINGLE_THREAD_SESSION),
+    InferenceSession.create(`${MODELS_DIR}silero_vad.onnx`, SINGLE_THREAD_SESSION),
   ]);
 
   const createDetector = (): WakeDetector => {
