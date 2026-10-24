@@ -25,6 +25,7 @@ export async function speak(ai: AiConfig, text: string, lang: string): Promise<U
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`speech failed (${res.status}): ${await res.text()}`);
+  if (!res.headers.get("content-type")?.includes("json")) return new Uint8Array(await res.arrayBuffer());
   const result = (await res.json()) as { audio_data: string };
   return Buffer.from(result.audio_data, "base64");
 }
