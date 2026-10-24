@@ -26,12 +26,18 @@ class CaptureProcessor extends AudioWorkletProcessor {
 registerProcessor("capture", CaptureProcessor);
 `;
 
+const RAW_AUDIO: MediaTrackConstraints = {
+  echoCancellation: false,
+  noiseSuppression: false,
+  autoGainControl: false,
+};
+
 export interface MicCapture {
   stop: () => void;
 }
 
 async function micStream(label: string | null): Promise<MediaStream> {
-  const fallback = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const fallback = await navigator.mediaDevices.getUserMedia({ audio: RAW_AUDIO });
   if (!label) return fallback;
   const devices = await navigator.mediaDevices.enumerateDevices();
   const match = devices.find(
@@ -39,7 +45,7 @@ async function micStream(label: string | null): Promise<MediaStream> {
   );
   if (!match) return fallback;
   for (const track of fallback.getTracks()) track.stop();
-  return navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: match.deviceId } } });
+  return navigator.mediaDevices.getUserMedia({ audio: { ...RAW_AUDIO, deviceId: { exact: match.deviceId } } });
 }
 
 export async function startMicCapture(
