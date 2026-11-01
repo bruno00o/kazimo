@@ -30,6 +30,15 @@ export async function speak(ai: AiConfig, text: string, lang: string): Promise<U
   return Buffer.from(result.audio_data, "base64");
 }
 
+const NON_SPEECH_ANNOTATION = /\*[^*]*\*|\[[^\]]*\]|\([^)]*\)|[♪♫]/g;
+
+const WORD_CHARACTER = /[\p{L}\p{N}]/u;
+
+export const spokenText = (transcript: string) => {
+  const text = transcript.replace(NON_SPEECH_ANNOTATION, "").trim();
+  return WORD_CHARACTER.test(text) ? text : "";
+};
+
 export async function transcribe(ai: AiConfig, wav: Uint8Array, language: string): Promise<string> {
   if (!ai.key) throw new Error("KAZIMO_AI_KEY not configured");
   const form = new FormData();
@@ -43,5 +52,5 @@ export async function transcribe(ai: AiConfig, wav: Uint8Array, language: string
   });
   if (!res.ok) throw new Error(`transcription failed (${res.status}): ${await res.text()}`);
   const result = (await res.json()) as { text: string };
-  return result.text;
+  return spokenText(result.text);
 }
