@@ -209,11 +209,39 @@ async function newsReport(agent: AgentConfig): Promise<string> {
 const SEARCH_RESULTS = 5;
 
 interface TavilyResponse {
-  results: Array<{ title: string; url: string; content: string }>;
+  results: SearchResult[];
   images?: Array<string | { url: string; description?: string }>;
 }
 
-async function searchReport(agent: AgentConfig, query: string): Promise<string> {
+const SEARXNG_RESULTS = 8;
+const SEARXNG_TIMEOUT_MS = 3000;
+
+interface SearchResult {
+  title: string;
+  url: string;
+  content: string;
+}
+
+const searchLines = (results: SearchResult[]) =>
+  results.map((result) => `${result.title} (${result.url}): ${result.content}`).join(" | ");
+
+async function searxngResults(baseUrl: string, query: string, lang: string): Promise<SearchResult[]> {
+  const url = new URL("/search", baseUrl);
+  url.searchParams.set("q", query);
+  url.searchParams.set("format", "json");
+  url.searchParams.set("language", lang);
+  const res = await fetch(url, { signal: AbortSignal.timeout(SEARXNG_TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`searxng failed (${res.status})`);
+  const data = (await res.json()) as { results: SearchResult[] };
+  return data.results.slice(0, SEARXNG_RESULTS);
+}
+
+export async function searchReport(agent: AgentConfig, query: string, lang: string): Promise<string> {
+  if (agent.searxngUrl) {
+    const results = await searxngResults(agent.searxngUrl, query, lang).catch(() => []);
+    if (results.length > 0) return searchLines(results);
+    if (!agent.searchKey) return "The search returned no results.";
+  }
   if (!agent.searchKey) return "Web search is not configured on this device (no search key set).";
   const res = await fetch(agent.searchUrl, {
     method: "POST",
@@ -224,7 +252,7 @@ async function searchReport(agent: AgentConfig, query: string): Promise<string> 
   if (!res.ok) throw new Error(`search failed (${res.status})`);
   const data = (await res.json()) as TavilyResponse;
   if (data.results.length === 0) return "The search returned no results.";
-  return data.results.map((result) => `${result.title} (${result.url}): ${result.content}`).join(" | ");
+  return searchLines(data.results);
 }
 
 const MAX_IMAGE_RESULTS = 4;
@@ -503,7 +531,7 @@ export const AgentToolkitLayer = AgentToolkit.toLayer(
         reportOrFallback(() => newsReport(config.agent), "The news feeds could not be reached right now."),
       Search: ({ query }) =>
         reportOrFallback(
-          () => searchReport(config.agent, query),
+          () => searchReport(config.agent, query, config.lang),
           "The web search could not be reached right now.",
         ),
       ImageSearch: ({ query }) =>

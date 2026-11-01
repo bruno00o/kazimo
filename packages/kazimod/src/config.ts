@@ -19,6 +19,7 @@ export interface AgentConfig {
   newsFeeds: string[] | null;
   searchUrl: string;
   searchKey: string | null;
+  searxngUrl: string | null;
 }
 
 export interface RingConfig {
@@ -142,6 +143,7 @@ export const daemonConfig: Config.Config<DaemonConfig> = Config.all({
     newsFeeds: optionalStringList("KAZIMO_NEWS_FEEDS"),
     searchUrl: Config.withDefault(Config.string("KAZIMO_SEARCH_URL"), "https://api.tavily.com/search"),
     searchKey: optionalString("KAZIMO_SEARCH_KEY"),
+    searxngUrl: optionalString("KAZIMO_SEARXNG_URL"),
   }),
   wake: Config.all({
     modelPath: optionalString("KAZIMO_WAKE_MODEL"),
