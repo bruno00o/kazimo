@@ -3,6 +3,7 @@ import { Context, Effect, Layer, Redacted } from "effect";
 import { type AiError, Chat, LanguageModel, type Prompt } from "effect/unstable/ai";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/unstable/http";
 import { type ComposerNode, decodeComposerReply } from "./a2ui";
+import { withoutEmoji } from "./ai";
 import { daemonConfig } from "./config";
 import { AgentToolkit, AgentToolkitLayer } from "./tools";
 
@@ -191,7 +192,7 @@ export class Agent extends Context.Service<
         kept.lastUsed = Date.now();
         kept.exchanges += 1;
         if (ended) conversation = null;
-        return { speech, reports, screenClaimed, final };
+        return { speech: withoutEmoji(speech), reports, screenClaimed, final };
       }, Effect.provide(model));
 
       const conversationAlive = () => Effect.sync(() => liveConversation() !== null);

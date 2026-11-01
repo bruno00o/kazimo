@@ -39,6 +39,10 @@ export const spokenText = (transcript: string) => {
   return WORD_CHARACTER.test(text) ? text : "";
 };
 
+const EMOJI = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u200D|\uFE0F/gu;
+
+export const withoutEmoji = (speech: string) => speech.replace(EMOJI, "").replace(/ {2,}/g, " ").trim();
+
 export async function transcribe(ai: AiConfig, wav: Uint8Array, language: string): Promise<string> {
   if (!ai.key) throw new Error("KAZIMO_AI_KEY not configured");
   const form = new FormData();
