@@ -1,6 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import type { Contact } from "@kazimo/shared";
-import { itemImage, matchContacts } from "./tools";
+import { itemImage, matchContacts, requestedPlace } from "./tools";
+
+describe("requestedPlace", () => {
+  test("a null value written as text means no place", () => {
+    for (const absent of ["None", "none", "null", "undefined", "", "  ", undefined]) {
+      expect(requestedPlace(absent)).toBeNull();
+    }
+  });
+
+  test("a real place name is kept", () => {
+    expect(requestedPlace(" Porto ")).toBe("Porto");
+  });
+});
 
 describe("itemImage", () => {
   test("finds an enclosure image", () => {

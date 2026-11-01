@@ -84,10 +84,18 @@ async function geocode(place: string, lang: string) {
   return data.results?.[0] ?? null;
 }
 
-async function weatherReport(agent: AgentConfig, lang: string, place?: string): Promise<string> {
+const ABSENT_PLACE = /^(none|null|undefined)?$/i;
+
+export const requestedPlace = (place?: string) => {
+  const trimmed = place?.trim() ?? "";
+  return ABSENT_PLACE.test(trimmed) ? null : trimmed;
+};
+
+async function weatherReport(agent: AgentConfig, lang: string, askedPlace?: string): Promise<string> {
   let latitude = agent.latitude;
   let longitude = agent.longitude;
   let where = agent.place ? ` in ${agent.place}` : "";
+  const place = requestedPlace(askedPlace);
   if (place) {
     const found = await geocode(place, lang);
     if (!found) return `No place called "${place}" could be found.`;
