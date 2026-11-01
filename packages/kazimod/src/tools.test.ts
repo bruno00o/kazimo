@@ -18,43 +18,52 @@ describe("searchReport", () => {
     spyOn(globalThis, "fetch").mockRestore();
   });
 
-  test("searxng answers without calling tavily and is capped", async () => {
-    const titles = Array.from({ length: 30 }, (_, index) => `t${index}`);
-    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(answer(titles.map(hit)));
-    const report = await searchReport(agent({}), "qui", "fr");
+  test("tavily answers first without calling searxng", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(answer([hit("first")]));
+    expect(await searchReport(agent({}), "qui", "fr")).toContain("first");
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const url = fetchSpy.mock.calls[0]?.[0] as URL;
-    expect(url.href).toBe("http://searxng.test:8080/search?q=qui&format=json&language=fr");
-    expect(report.split(" | ")).toHaveLength(8);
-    expect(report).toStartWith("t0 (https://ex.com/t0): about t0");
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://tavily.test/search");
   });
 
-  test("tavily takes over when searxng fails", async () => {
+  test("searxng takes over when tavily fails", async () => {
     const fetchSpy = spyOn(globalThis, "fetch")
       .mockRejectedValueOnce(new Error("down"))
       .mockResolvedValueOnce(answer([hit("backup")]));
     expect(await searchReport(agent({}), "qui", "fr")).toContain("backup");
-    expect(fetchSpy.mock.calls[1]?.[0]).toBe("https://tavily.test/search");
+    const url = fetchSpy.mock.calls[1]?.[0] as URL;
+    expect(url.href).toBe("http://searxng.test:8080/search?q=qui&format=json&language=fr");
   });
 
-  test("tavily takes over when searxng finds nothing", async () => {
+  test("searxng takes over when tavily finds nothing", async () => {
     spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(answer([]))
       .mockResolvedValueOnce(answer([hit("backup")]));
     expect(await searchReport(agent({}), "qui", "fr")).toContain("backup");
   });
 
-  test("without a tavily key a searxng failure reports no results", async () => {
-    spyOn(globalThis, "fetch").mockRejectedValue(new Error("down"));
-    expect(await searchReport(agent({ searchKey: null }), "qui", "fr")).toBe(
-      "The search returned no results.",
-    );
+  test("without a tavily key searxng is the only path and is capped", async () => {
+    const titles = Array.from({ length: 30 }, (_, index) => `t${index}`);
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(answer(titles.map(hit)));
+    const report = await searchReport(agent({ searchKey: null }), "qui", "fr");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(report.split(" | ")).toHaveLength(8);
+    expect(report).toStartWith("t0 (https://ex.com/t0): about t0");
   });
 
   test("without searxng tavily is the only path", async () => {
     const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(answer([hit("only")]));
     expect(await searchReport(agent({ searxngUrl: null }), "qui", "fr")).toContain("only");
-    expect(fetchSpy.mock.calls[0]?.[0]).toBe("https://tavily.test/search");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test("every search empty reports no results", async () => {
+    spyOn(globalThis, "fetch").mockResolvedValueOnce(answer([])).mockResolvedValueOnce(answer([]));
+    expect(await searchReport(agent({}), "qui", "fr")).toBe("The search returned no results.");
+  });
+
+  test("every search failing is an error, not an empty answer", async () => {
+    spyOn(globalThis, "fetch").mockRejectedValue(new Error("down"));
+    await expect(searchReport(agent({}), "qui", "fr")).rejects.toThrow("down");
   });
 
   test("nothing configured says so", async () => {

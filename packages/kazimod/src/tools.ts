@@ -236,23 +236,36 @@ async function searxngResults(baseUrl: string, query: string, lang: string): Pro
   return data.results.slice(0, SEARXNG_RESULTS);
 }
 
-export async function searchReport(agent: AgentConfig, query: string, lang: string): Promise<string> {
-  if (agent.searxngUrl) {
-    const results = await searxngResults(agent.searxngUrl, query, lang).catch(() => []);
-    if (results.length > 0) return searchLines(results);
-    if (!agent.searchKey) return "The search returned no results.";
-  }
-  if (!agent.searchKey) return "Web search is not configured on this device (no search key set).";
+async function tavilyResults(agent: AgentConfig, key: string, query: string): Promise<SearchResult[]> {
   const res = await fetch(agent.searchUrl, {
     method: "POST",
-    headers: { authorization: `Bearer ${agent.searchKey}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
     body: JSON.stringify({ query, max_results: SEARCH_RESULTS }),
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`search failed (${res.status})`);
   const data = (await res.json()) as TavilyResponse;
-  if (data.results.length === 0) return "The search returned no results.";
-  return searchLines(data.results);
+  return data.results;
+}
+
+export async function searchReport(agent: AgentConfig, query: string, lang: string): Promise<string> {
+  const { searchKey, searxngUrl } = agent;
+  const searches = [
+    ...(searchKey ? [() => tavilyResults(agent, searchKey, query)] : []),
+    ...(searxngUrl ? [() => searxngResults(searxngUrl, query, lang)] : []),
+  ];
+  if (searches.length === 0) return "Web search is not configured on this device (no search key set).";
+  let failure: unknown = null;
+  for (const search of searches) {
+    try {
+      const results = await search();
+      if (results.length > 0) return searchLines(results);
+    } catch (error) {
+      failure = error;
+    }
+  }
+  if (failure) throw failure;
+  return "The search returned no results.";
 }
 
 const MAX_IMAGE_RESULTS = 4;
@@ -337,7 +350,8 @@ const Search = Tool.make("Search", {
     "Search the web for current facts not covered by other tools, such as opening hours, events or dates",
   parameters: Schema.Struct({
     query: Schema.String.annotate({
-      description: "The search query, phrased in the language most likely to find results",
+      description:
+        "The search query, phrased in the language most likely to find results; for anything recent, include the current month and year",
     }),
   }),
   success: Schema.Struct({ report: Schema.String }),
