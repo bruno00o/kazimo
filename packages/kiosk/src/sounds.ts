@@ -6,16 +6,61 @@ const D5 = 587.33;
 const E5 = 659.25;
 const G5 = 783.99;
 
+const decibels = (db: number) => 10 ** (db / 20);
+
+const RING_BOOST = decibels(11);
+const EARCON_BOOST = decibels(6);
+
 const RING_INTERVAL_MS = 2600;
+const RING_CUT_S = 0.05;
+const RING_RELEASE_MS = 200;
 const THINK_INTERVAL_MS = 1300;
-const HARMONICS: ReadonlyArray<readonly [number, number]> = [
+
+export const HARMONICS: ReadonlyArray<readonly [number, number]> = [
   [1, 1],
   [2, 0.18],
   [3, 0.06],
 ];
 
+export interface Note {
+  frequency: number;
+  delayS: number;
+  durationS: number;
+  peak: number;
+}
+
+const note = (frequency: number, delayS: number, durationS: number, peak: number): Note => ({
+  frequency,
+  delayS,
+  durationS,
+  peak,
+});
+
+export const RING_MOTIF: readonly Note[] = [
+  note(G4, 0, 1.4, 0.1 * RING_BOOST),
+  note(C5, 0.4, 1.6, 0.1 * RING_BOOST),
+];
+export const CONNECTED_MOTIF: readonly Note[] = [
+  note(C5, 0, 0.5, 0.08 * EARCON_BOOST),
+  note(E5, 0.16, 0.7, 0.08 * EARCON_BOOST),
+];
+export const ENDED_MOTIF: readonly Note[] = [
+  note(E5, 0, 0.5, 0.08 * EARCON_BOOST),
+  note(C5, 0.16, 0.8, 0.08 * EARCON_BOOST),
+];
+export const MESSAGE_MOTIF: readonly Note[] = [
+  note(G5, 0, 1.2, 0.07 * EARCON_BOOST),
+  note(D5, 0.12, 1.6, 0.05 * EARCON_BOOST),
+];
+export const WAKE_MOTIF: readonly Note[] = [
+  note(E5, 0, 0.3, 0.07 * EARCON_BOOST),
+  note(G5, 0.1, 0.4, 0.07 * EARCON_BOOST),
+];
+export const THINK_MOTIF: readonly Note[] = [note(C4, 0, 0.55, 0.035), note(E4, 0.28, 0.6, 0.028)];
+
 let context: AudioContext | null = null;
 let ringTimer: ReturnType<typeof setInterval> | null = null;
+let ringBus: GainNode | null = null;
 let thinkTimer: ReturnType<typeof setInterval> | null = null;
 
 const audio = (): AudioContext => {
@@ -24,7 +69,7 @@ const audio = (): AudioContext => {
   return context;
 };
 
-const tone = (frequency: number, delayS: number, durationS: number, peak: number) => {
+const playNote = ({ frequency, delayS, durationS, peak }: Note, output: AudioNode) => {
   const ctx = audio();
   const start = ctx.currentTime + delayS;
   for (const [ratio, level] of HARMONICS) {
@@ -35,53 +80,48 @@ const tone = (frequency: number, delayS: number, durationS: number, peak: number
     gain.gain.setValueAtTime(0, start);
     gain.gain.linearRampToValueAtTime(peak * level, start + 0.04);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + durationS);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(output);
     osc.start(start);
     osc.stop(start + durationS + 0.1);
   }
 };
 
-const ringMotif = () => {
-  tone(G4, 0, 1.4, 0.1);
-  tone(C5, 0.4, 1.6, 0.1);
+const playMotif = (motif: readonly Note[], output: AudioNode = audio().destination) => {
+  for (const entry of motif) playNote(entry, output);
 };
 
 export const startRinging = () => {
   if (ringTimer) return;
-  ringMotif();
-  ringTimer = setInterval(ringMotif, RING_INTERVAL_MS);
+  const ctx = audio();
+  const bus = ctx.createGain();
+  bus.connect(ctx.destination);
+  ringBus = bus;
+  playMotif(RING_MOTIF, bus);
+  ringTimer = setInterval(() => playMotif(RING_MOTIF, bus), RING_INTERVAL_MS);
 };
 
 export const stopRinging = () => {
   if (!ringTimer) return;
   clearInterval(ringTimer);
   ringTimer = null;
+  const bus = ringBus;
+  ringBus = null;
+  if (!bus) return;
+  const now = audio().currentTime;
+  bus.gain.setValueAtTime(1, now);
+  bus.gain.linearRampToValueAtTime(0, now + RING_CUT_S);
+  setTimeout(() => bus.disconnect(), RING_RELEASE_MS);
 };
 
-export const playConnected = () => {
-  tone(C5, 0, 0.5, 0.08);
-  tone(E5, 0.16, 0.7, 0.08);
-};
+export const playConnected = () => playMotif(CONNECTED_MOTIF);
 
-export const playEnded = () => {
-  tone(E5, 0, 0.5, 0.08);
-  tone(C5, 0.16, 0.8, 0.08);
-};
+export const playEnded = () => playMotif(ENDED_MOTIF);
 
-export const playMessage = () => {
-  tone(G5, 0, 1.2, 0.07);
-  tone(D5, 0.12, 1.6, 0.05);
-};
+export const playMessage = () => playMotif(MESSAGE_MOTIF);
 
-export const playWake = () => {
-  tone(E5, 0, 0.3, 0.07);
-  tone(G5, 0.1, 0.4, 0.07);
-};
+export const playWake = () => playMotif(WAKE_MOTIF);
 
-const thinkMotif = () => {
-  tone(C4, 0, 0.55, 0.035);
-  tone(E4, 0.28, 0.6, 0.028);
-};
+const thinkMotif = () => playMotif(THINK_MOTIF);
 
 export const startThinking = () => {
   if (thinkTimer) return;
