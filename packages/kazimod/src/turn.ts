@@ -1,9 +1,10 @@
+import { isBareWakeWord } from "./ai";
 import type { Listener } from "./listen";
 
 const MAX_FOLLOWUP_CHAIN = 3;
 
 export interface VoiceTurnDeps {
-  listener(): Pick<Listener, "setSuppressed" | "openFollowup" | "cancelCapture"> | null;
+  listener(): Pick<Listener, "setSuppressed" | "openFollowup" | "rearm" | "cancelCapture"> | null;
   conversationAlive(): boolean;
   endConversation(): void;
   log(message: string): void;
@@ -28,6 +29,7 @@ export function createVoiceTurn(deps: VoiceTurnDeps): VoiceTurn {
   let settled = false;
   let chain = 0;
   let exchange = 0;
+  let rearmed = false;
 
   const syncSuppression = () => deps.listener()?.setSuppressed(voice || call);
 
@@ -43,11 +45,21 @@ export function createVoiceTurn(deps: VoiceTurnDeps): VoiceTurn {
     listener.openFollowup();
   };
 
+  const rearmOnce = () => {
+    if (rearmed) {
+      deps.log("bare wake word again: back to watching");
+      return;
+    }
+    rearmed = true;
+    deps.listener()?.rearm();
+  };
+
   return {
     exchange: () => exchange,
     woke() {
       exchange += 1;
       chain = 0;
+      rearmed = false;
     },
     voiceStarted() {
       voice = true;
@@ -94,7 +106,10 @@ export function createVoiceTurn(deps: VoiceTurnDeps): VoiceTurn {
         deps.log("transcript dropped: stopped or interrupted meanwhile");
         return false;
       }
-      return true;
+      if (!isBareWakeWord(text)) return true;
+      deps.log("bare wake word: nothing sent to the agent");
+      rearmOnce();
+      return false;
     },
   };
 }

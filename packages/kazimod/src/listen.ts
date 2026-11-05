@@ -30,6 +30,7 @@ export interface ListenerCallbacks {
   onWake(): void;
   onUtterance(frames: Uint8Array[], meta: UtteranceMeta): void;
   onScore?(score: number, rms: number): void;
+  onRearm?(): void;
 }
 
 export interface Listener {
@@ -37,6 +38,7 @@ export interface Listener {
   forceStart(): void;
   forceEnd(): void;
   openFollowup(): void;
+  rearm(): void;
   cancelCapture(): void;
   setSuppressed(suppressed: boolean): void;
 }
@@ -195,6 +197,14 @@ export function createListener(
         if (mode !== "watching" || suppressed) return;
         followup = true;
         beginCapture([]);
+      });
+    },
+    rearm() {
+      enqueue(() => {
+        if (mode !== "watching" || suppressed) return;
+        followup = false;
+        beginCapture([]);
+        callbacks.onRearm?.();
       });
     },
     cancelCapture,

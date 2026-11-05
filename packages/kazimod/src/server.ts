@@ -316,6 +316,11 @@ function start(
                 const wake: DaemonToKiosk = { type: "wake" };
                 ws.send(JSON.stringify(wake));
               },
+              onRearm() {
+                log("listening again after a bare wake word");
+                const wake: DaemonToKiosk = { type: "wake" };
+                ws.send(JSON.stringify(wake));
+              },
               onUtterance(frames, meta) {
                 handleUtterance(ws, frames, meta.level, meta.followup);
               },

@@ -10,6 +10,7 @@ function harness(options: { alive?: boolean } = {}) {
     listener: () => ({
       setSuppressed: (value) => calls.push(`suppressed:${value}`),
       openFollowup: () => calls.push("followup"),
+      rearm: () => calls.push("rearm"),
       cancelCapture: () => calls.push("cancel"),
     }),
     conversationAlive: () => state.alive,
@@ -169,6 +170,31 @@ describe("the dial stops a voice", () => {
     turn.voiceStopped();
     expect(state.alive).toBe(true);
     expect(count(calls, "end")).toBe(0);
+  });
+});
+
+describe("a bare wake word", () => {
+  test("rearms once per wake and never reaches the agent", () => {
+    const { turn, calls } = harness();
+    expect(turn.admitTranscript("Quasimo.", turn.exchange())).toBe(false);
+    expect(turn.admitTranscript("Kazimo", turn.exchange())).toBe(false);
+    expect(turn.admitTranscript("CASIMO!", turn.exchange())).toBe(false);
+    expect(count(calls, "rearm")).toBe(1);
+    turn.woke();
+    expect(turn.admitTranscript("Kasimo", turn.exchange())).toBe(false);
+    expect(count(calls, "rearm")).toBe(2);
+  });
+
+  test("a real question goes through", () => {
+    const { turn, calls } = harness();
+    expect(turn.admitTranscript("Kazimo, que tempo faz?", turn.exchange())).toBe(true);
+    expect(count(calls, "rearm")).toBe(0);
+  });
+
+  test("an empty transcript is dropped without rearming", () => {
+    const { turn, calls } = harness();
+    expect(turn.admitTranscript("  ", turn.exchange())).toBe(false);
+    expect(count(calls, "rearm")).toBe(0);
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { spokenText, withoutEmoji } from "./ai";
+import { isBareWakeWord, spokenText, withoutEmoji } from "./ai";
 
 describe("withoutEmoji", () => {
   test("emojis are removed from a reply", () => {
@@ -37,5 +37,37 @@ describe("spokenText", () => {
 
   test("plain speech is only trimmed", () => {
     expect(spokenText(" Quel temps fait-il ? ")).toBe("Quel temps fait-il ?");
+  });
+});
+
+describe("isBareWakeWord", () => {
+  test("the name alone and its transcription variants match", () => {
+    for (const text of [
+      "Kazimo",
+      "Quasimo.",
+      "casimo!",
+      "KASIMO?",
+      "Kázimo...",
+      "  Quasímo  ",
+      "Kazimo, Kazimo.",
+      "« Casimo »",
+    ]) {
+      expect(isBareWakeWord(text)).toBe(true);
+    }
+  });
+
+  test("anything else goes to the agent", () => {
+    for (const text of [
+      "",
+      "...",
+      "Kazimo, que tempo faz?",
+      "Quasimodo",
+      "quase morreu",
+      "casino",
+      "Casimiro",
+      "que tempo faz",
+    ]) {
+      expect(isBareWakeWord(text)).toBe(false);
+    }
   });
 });

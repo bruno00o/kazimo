@@ -39,6 +39,18 @@ export const spokenText = (transcript: string) => {
   return WORD_CHARACTER.test(text) ? text : "";
 };
 
+const BARE_WAKE_WORDS = new Set(["kazimo", "quasimo", "casimo", "kasimo"]);
+
+export const isBareWakeWord = (transcript: string) => {
+  const words = transcript
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  return words.length > 0 && words.every((word) => BARE_WAKE_WORDS.has(word));
+};
+
 const EMOJI = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u200D|\uFE0F/gu;
 
 export const withoutEmoji = (speech: string) => speech.replace(EMOJI, "").replace(/ {2,}/g, " ").trim();

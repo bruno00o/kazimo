@@ -303,6 +303,57 @@ describe("createListener", () => {
     expect(utterances.length).toBe(0);
   });
 
+  test("rearm opens a post-wake window without firing onWake", async () => {
+    const wakes: number[] = [];
+    const rearms: number[] = [];
+    const metas: UtteranceMeta[] = [];
+    const listener = createListener(
+      stubModels({ scores: Array(40).fill(0), speechFrames: new Set([0, 1, 2]) }),
+      0.5,
+      {
+        onWake: () => wakes.push(1),
+        onRearm: () => rearms.push(1),
+        onUtterance: (_frames, meta) => metas.push(meta),
+      },
+    );
+    listener.rearm();
+    for (let i = 0; i < 30; i++) {
+      listener.push(frame(50));
+      await flush();
+    }
+    expect(wakes.length).toBe(0);
+    expect(rearms.length).toBe(1);
+    expect(metas.length).toBe(1);
+    expect(metas[0]?.followup).toBe(false);
+  });
+
+  test("a rearmed window closes silently after the post-wake delay", async () => {
+    const utterances: Uint8Array[][] = [];
+    const listener = createListener(stubModels({ scores: Array(80).fill(0), speechFrames: new Set() }), 0.5, {
+      onWake: () => {},
+      onUtterance: (frames) => utterances.push(frames),
+    });
+    listener.rearm();
+    for (let i = 0; i < 60; i++) {
+      listener.push(frame(50));
+      await flush();
+    }
+    expect(utterances.length).toBe(0);
+  });
+
+  test("rearm does nothing while suppressed", async () => {
+    const rearms: number[] = [];
+    const listener = createListener(stubModels({ scores: [], speechFrames: new Set() }), 0.5, {
+      onWake: () => {},
+      onRearm: () => rearms.push(1),
+      onUtterance: () => {},
+    });
+    listener.setSuppressed(true);
+    listener.rearm();
+    await flush();
+    expect(rearms.length).toBe(0);
+  });
+
   test("ignores frames with unexpected size", async () => {
     const wakes: number[] = [];
     const listener = createListener(
