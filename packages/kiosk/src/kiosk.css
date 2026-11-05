@@ -258,6 +258,7 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
+  justify-content: center;
   gap: 3vh;
   overflow: hidden;
 }
@@ -413,8 +414,10 @@
 
 .a2ui-step {
   display: flex;
+  align-self: stretch;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
+  text-align: left;
   gap: 2vw;
   font-size: var(--kz-type-body);
   font-weight: var(--kz-weight-medium);
