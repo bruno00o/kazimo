@@ -13,6 +13,7 @@ import { Agent, type AgentReply, type ComposedScreen } from "./agent";
 import { speak, transcribe } from "./ai";
 import { wavFromPcm16 } from "./audio";
 import { KioskBridge, type KioskBridgeApi } from "./bridge";
+import { type CaptureStore, createCaptureStore } from "./capture";
 import { type DaemonConfig, daemonConfig } from "./config";
 import { Dial, type DialApi } from "./dial";
 import {
@@ -104,6 +105,7 @@ function start(
   bridge: KioskBridgeApi,
   dial: DialApi,
   presence: PresenceApi,
+  captures: CaptureStore,
 ) {
   const isDev = process.env.NODE_ENV !== "production";
   let latestWeather: WeatherSummary | null = null;
@@ -117,6 +119,7 @@ function start(
     ring: _ring,
     chatTtlMs: _chatTtl,
     followupWindowMs: _followup,
+    debugCapture: _debugCapture,
     radarPort: _radarPort,
     ...kioskConfig
   } = config;
@@ -125,7 +128,7 @@ function start(
     const pcm = Buffer.concat(frames);
     const seconds = pcm.byteLength / 2 / CAPTURE_SAMPLE_RATE;
     const wav = wavFromPcm16(pcm, CAPTURE_SAMPLE_RATE);
-    void Bun.write(CAPTURE_PATH, wav).catch((error) => log(`capture write failed: ${error}`));
+    void captures.record(wav);
     log(`capture: ${seconds.toFixed(1)}s (${pcm.byteLength} bytes)`);
     if (!config.ai.key) return;
 
@@ -428,6 +431,9 @@ export class KioskServer extends Context.Service<
       yield* Effect.promise(() => mkdir(A2UI_LOG_DIR, { recursive: true }));
       yield* Effect.promise(() => ensureImageCacheDir());
 
+      const captures = createCaptureStore(config.debugCapture, CAPTURE_PATH, log);
+      yield* Effect.promise(() => captures.prepare());
+
       const wakeModelPath = config.wake.modelPath ?? defaultWakeModelPath;
       const wakeModels = yield* Effect.tryPromise(() => loadWakeModels(wakeModelPath)).pipe(
         Effect.tap(() => Effect.log(`wake word listening with ${wakeModelPath}`)),
@@ -438,7 +444,7 @@ export class KioskServer extends Context.Service<
 
       const server = yield* Effect.acquireRelease(
         Effect.try({
-          try: () => start(config, bridge, wakeModels, kioskBridge, dial, presence),
+          try: () => start(config, bridge, wakeModels, kioskBridge, dial, presence, captures),
           catch: (cause) => new ServerStartError({ cause }),
         }),
         (running) => Effect.promise(() => running.stop()),

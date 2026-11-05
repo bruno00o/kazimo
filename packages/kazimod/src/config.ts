@@ -46,6 +46,7 @@ export interface DaemonConfig extends KioskConfig {
   radarPort: string | null;
   chatTtlMs: number;
   followupWindowMs: number;
+  debugCapture: boolean;
   port: number;
 }
 
@@ -159,5 +160,6 @@ export const daemonConfig: Config.Config<DaemonConfig> = Config.all({
   followupWindowMs: Config.withDefault(Config.number("KAZIMO_FOLLOWUP_WINDOW"), 8).pipe(
     Config.map((seconds) => seconds * 1000),
   ),
+  debugCapture: Config.withDefault(Config.boolean("KAZIMO_DEBUG_CAPTURE"), false),
   port: Config.withDefault(Config.number("KAZIMO_PORT"), 8080),
 });
