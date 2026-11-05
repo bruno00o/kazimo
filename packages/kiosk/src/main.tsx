@@ -89,7 +89,7 @@ const FORCED: Record<string, KioskState> = {
     from: { userId: "@demo", displayName: "Anna", avatarUrl: null },
     text: "Thinking of you, see you Sunday!",
   },
-  degraded: { kind: "degraded", reason: "dev" },
+  degraded: { kind: "degraded" },
   faces: { kind: "faces", people: FACES_FIXTURE, focused: 0, activity: FACES_ACTIVITY },
   assistant: { kind: "assistant", tree: ASSISTANT_FIXTURE },
 };

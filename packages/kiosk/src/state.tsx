@@ -92,6 +92,7 @@ export function KioskStateProvider({ children }: { children: ReactNode }) {
       reportPaired: setPaired,
       reportDialLabels: (green, magenta) => agent?.sendDialLabels(green, magenta),
       announce: (announcement) => agent?.sendAnnounce(announcement),
+      reportFault: (reason) => agent?.sendFault(reason),
     });
     agent = startAgent({
       onAssistant: handle.showAssistant,

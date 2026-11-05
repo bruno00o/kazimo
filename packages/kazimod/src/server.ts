@@ -51,6 +51,7 @@ const ANNOUNCE_MAX_CHARS = 300;
 const WEATHER_REFRESH_MS = 20 * 60 * 1000;
 const MAX_FOLLOWUP_CHAIN = 3;
 const NOISY_DEBOUNCE_MS = 20_000;
+const FAULT_REASON_MAX_CHARS = 500;
 
 const NOISY_LINES: Record<string, string> = {
   pt: "Está muito barulho, não consigo ouvir bem.",
@@ -367,7 +368,8 @@ function start(
               ws.data.listener.openFollowup();
             }
           }
-        } else if (msg.type === "capture-start") {
+        } else if (msg.type === "fault") log(`kiosk fault: ${msg.reason.slice(0, FAULT_REASON_MAX_CHARS)}`);
+        else if (msg.type === "capture-start") {
           if (ws.data.listener) ws.data.listener.forceStart();
           else ws.data.capture = [];
         } else if (msg.type === "capture-end") {

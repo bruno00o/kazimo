@@ -260,21 +260,11 @@ export function AssistantScreen({ tree }: { tree: A2uiNode }) {
   );
 }
 
-export function DegradedScreen({
-  reason,
-  title,
-  subtitle,
-}: {
-  reason: string;
-  title: string;
-  subtitle: string;
-}) {
+export function DegradedScreen({ title }: { title: string }) {
   return (
     <div className="screen theme-light">
       <Aurora periodMs={tokens.breath.idleMs} color="rgba(95, 99, 104, 0.14)" />
       <div className="degraded-title">{title}</div>
-      <div className="degraded-subtitle">{subtitle}</div>
-      <div className="hint">{reason}</div>
     </div>
   );
 }
@@ -343,13 +333,7 @@ export function ScreenFor({ state }: { state: KioskState }) {
     case "faces":
       return <FacesScreen people={state.people} focused={state.focused} activity={state.activity} />;
     case "degraded":
-      return (
-        <DegradedScreen
-          reason={state.reason}
-          title={strings.degradedTitle}
-          subtitle={strings.degradedSubtitle}
-        />
-      );
+      return <DegradedScreen title={strings.degradedTitle} />;
     default:
       return (
         <IdleScreen

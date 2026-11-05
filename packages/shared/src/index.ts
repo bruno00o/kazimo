@@ -71,7 +71,7 @@ export type KioskState =
   | { kind: "incoming-call"; caller: Person }
   | { kind: "in-call"; caller: Person }
   | { kind: "message"; from: Person; text?: string; photo?: PhotoRef }
-  | { kind: "degraded"; reason: string }
+  | { kind: "degraded" }
   | { kind: "faces"; people: Person[]; focused: number; activity?: ActivitySummary }
   | { kind: "assistant"; tree: A2uiNode };
 
@@ -169,6 +169,7 @@ export type KioskToDaemon =
   | { type: "capture-end" }
   | { type: "playback-start" }
   | { type: "playback-end" }
+  | { type: "fault"; reason: string }
   | { type: "activity"; activity: ActivitySummary }
   | { type: "announce"; announcement: Announcement }
   | { type: "contacts"; contacts: Contact[] }

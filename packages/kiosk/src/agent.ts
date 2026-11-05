@@ -40,6 +40,7 @@ export interface AgentHandle {
   sendPhotosResult: (id: number, result: PhotosResult) => void;
   sendDialLabels: (green: string, magenta: string) => void;
   setCallActive: (active: boolean) => void;
+  sendFault: (reason: string) => void;
 }
 
 export function startAgent(callbacks: AgentCallbacks): AgentHandle {
@@ -49,6 +50,7 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
   let voicePlaying = false;
   let callActive = false;
   let suppressed = false;
+  let lastFault: string | null = null;
   let lastActivity: ActivitySummary | null = null;
   let lastContacts: Contact[] | null = null;
   let lastRingDevices: RingDevices | null = null;
@@ -98,6 +100,10 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
     if (message.type === "config") {
       mic = message.config.mic;
       startMic();
+      if (lastFault) {
+        link.send({ type: "fault", reason: lastFault });
+        lastFault = null;
+      }
       if (lastActivity) link.send({ type: "activity", activity: lastActivity });
       if (lastContacts) link.send({ type: "contacts", contacts: lastContacts });
       if (lastRingDevices) link.send({ type: "ring-devices", devices: lastRingDevices });
@@ -168,6 +174,10 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
     setCallActive(active) {
       callActive = active;
       updateSuppression();
+    },
+    sendFault(reason) {
+      lastFault = reason;
+      link.send({ type: "fault", reason });
     },
   };
 }

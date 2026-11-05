@@ -103,6 +103,7 @@ export interface KioskCallbacks {
   reportPaired: (paired: boolean) => void;
   reportDialLabels: (green: string, magenta: string) => void;
   announce: (announcement: Announcement) => void;
+  reportFault: (reason: string) => void;
 }
 
 export interface KioskHandle {
@@ -946,7 +947,8 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     matrix.on(ClientEvent.Sync, (syncState) => {
       if (stopped) return;
       if (String(syncState) === "ERROR" && USER_DRIVEN_MODES.has(mode)) {
-        show({ kind: "degraded", reason: "offline" });
+        callbacks.reportFault("matrix sync error");
+        show({ kind: "degraded" });
       }
       if (String(syncState) === "SYNCING" && mode === "degraded") showIdle();
     });
@@ -1061,7 +1063,9 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       })
       .catch((error) => {
         if (stopped) return;
-        callbacks.setState({ kind: "degraded", reason: String(error) });
+        console.error("kiosk startup failed", error);
+        callbacks.reportFault(String(error));
+        callbacks.setState({ kind: "degraded" });
         client?.stopClient();
         client = null;
         callHost = null;
