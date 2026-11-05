@@ -27,6 +27,8 @@ export type CallIntent = "join_existing_dm" | "start_call_dm";
 
 const ACK_ACTIONS = ["io.element.device_mute", "io.element.tile_layout", "io.element.join"];
 
+const CLOSE_AFTER_HANGUP_CEILING_MS = 3000;
+
 export const RTC_MEMBER_TYPES = new Set([
   "org.matrix.msc3401.call.member",
   "m.rtc.member",
@@ -49,6 +51,7 @@ export class CallHost {
   private api: ClientWidgetApi | null = null;
   private iframe: HTMLIFrameElement | null = null;
   private teardown: Array<() => void> = [];
+  private leaving: Promise<void> | null = null;
 
   constructor(
     private readonly client: MatrixClient,
@@ -65,7 +68,7 @@ export class CallHost {
     onEnded: () => void,
     intent: CallIntent = "join_existing_dm",
   ): void {
-    if (this.api) return;
+    this.unmount();
     void this.purgeOrphanedLeaves(roomId);
 
     const iframe = document.createElement("iframe");
@@ -155,14 +158,22 @@ export class CallHost {
     this.teardown.push(() => this.client.removeListener(RoomStateEvent.Events, onOwnMembership));
   }
 
-  async hangup(): Promise<void> {
-    const api = this.api;
-    if (!api) return;
-    try {
-      await api.transport.send("im.vector.hangup" as WidgetApiToWidgetAction, {});
-    } catch {
-      this.unmount();
-    }
+  hangup(): Promise<void> {
+    if (!this.api) return Promise.resolve();
+    this.leaving ??= this.leave(this.api);
+    return this.leaving;
+  }
+
+  private async leave(api: ClientWidgetApi): Promise<void> {
+    await new Promise<void>((closed) => {
+      const ceiling = setTimeout(closed, CLOSE_AFTER_HANGUP_CEILING_MS);
+      this.teardown.push(() => {
+        clearTimeout(ceiling);
+        closed();
+      });
+      api.transport.send("im.vector.hangup" as WidgetApiToWidgetAction, {}).catch(() => closed());
+    });
+    if (this.api === api) this.unmount();
   }
 
   private unmount(): void {
@@ -172,6 +183,7 @@ export class CallHost {
     this.iframe?.remove();
     this.iframe = null;
     this.api = null;
+    this.leaving = null;
   }
 
   private async purgeOrphanedLeaves(roomId: string): Promise<void> {

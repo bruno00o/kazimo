@@ -601,11 +601,25 @@
   right: -8vh;
 }
 
+#call-container {
+  position: fixed;
+  inset: 0;
+}
+
+#call-container:empty {
+  display: none;
+}
+
+#call-container iframe {
+  animation: layer-fade-in calc(var(--kz-fade-inMs) * 1ms) ease both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .aurora,
   .ring,
   .face,
-  .layer {
+  .layer,
+  #call-container iframe {
     animation: none;
   }
 }

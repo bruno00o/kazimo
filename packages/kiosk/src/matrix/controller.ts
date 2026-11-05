@@ -88,6 +88,7 @@ const PAIRING_PREFIX = "kazimo-pair ";
 const PAIRING_DONE_PREFIX = "kazimo-paired ";
 const PAIRING_FAILED = "kazimo-pair-failed";
 const PAIRING_MAX_ATTEMPTS = 5;
+const CALL_CONTAINER_ID = "call-container";
 
 interface RuntimeConfig extends KioskConfig {
   accessToken: string;
@@ -131,19 +132,6 @@ interface UnreadPayload {
   event: MatrixEvent;
   sender: string;
   photo: PhotoRef | null;
-}
-
-function waitForElement(id: string, timeoutMs = 2000): Promise<HTMLElement | null> {
-  return new Promise((resolve) => {
-    const deadline = Date.now() + timeoutMs;
-    const tick = () => {
-      const el = document.getElementById(id);
-      if (el) return resolve(el);
-      if (Date.now() > deadline) return resolve(null);
-      requestAnimationFrame(tick);
-    };
-    tick();
-  });
 }
 
 export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
@@ -426,27 +414,23 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       void callHost.hangup().then(endCall, endCall);
     };
 
-    const mountCall = async (room: Room, person: Person, intent: CallIntent) => {
-      if (!callHost) return false;
+    const mountCall = (room: Room, person: Person, intent: CallIntent) => {
+      const container = document.getElementById(CALL_CONTAINER_ID);
+      if (stopped || !callHost || !container) return false;
       show({ kind: "in-call", caller: person });
-      const container = await waitForElement("call-container");
-      if (!container || stopped) {
-        showIdle();
-        return false;
-      }
       callHost.mount(room.roomId, container, endCall, intent);
       return true;
     };
 
-    const connect = async (room: Room, caller: Person) => {
+    const connect = (room: Room, caller: Person) => {
       if (stopped || !callHost || mode === "in-call") return;
       ringing = null;
       setActivity(withRinging(withoutMissedFrom(activity, caller.userId), null));
-      if (await mountCall(room, caller, "join_existing_dm")) playConnected();
+      if (mountCall(room, caller, "join_existing_dm")) playConnected();
     };
 
     const placeCall = async (roomId: string) => {
-      if (stopped || !callHost || callHost.active || !USER_DRIVEN_MODES.has(mode)) return;
+      if (stopped || !callHost || !USER_DRIVEN_MODES.has(mode)) return;
       const room = matrix.getRoom(roomId);
       if (room?.getMyMembership() !== "join") return;
       const calleeId = room
@@ -455,7 +439,8 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         .find((id) => id !== config.userId);
       if (!calleeId) return;
       outgoingCallee = { roomId, userId: calleeId };
-      if (!(await mountCall(room, await personFor(room, calleeId), "start_call_dm"))) outgoingCallee = null;
+      const callee = await personFor(room, calleeId);
+      if (!USER_DRIVEN_MODES.has(mode) || !mountCall(room, callee, "start_call_dm")) outgoingCallee = null;
     };
 
     placeCallSink = (roomId) => void placeCall(roomId);
@@ -487,7 +472,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       setActivity(withRinging(activity, caller.displayName));
       later(() => {
         if (ringing?.roomId !== room.roomId || mode !== "incoming-call") return;
-        if (mayAutoAnswer(isNightNow(), presence)) void connect(room, caller);
+        if (mayAutoAnswer(isNightNow(), presence)) connect(room, caller);
       }, config.autoAnswerDelayMs);
       later(() => {
         if (ringing?.roomId === room.roomId && mode === "incoming-call") miss();
@@ -497,7 +482,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     const answer = () => {
       if (stopped || !ringing || mode !== "incoming-call") return;
       const room = matrix.getRoom(ringing.roomId);
-      if (room) void connect(room, ringing.caller);
+      if (room) connect(room, ringing.caller);
     };
 
     const decline = () => {
@@ -992,7 +977,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         outgoingCallee = null;
         setActivity(withoutMissedFrom(activity, sender));
       }
-      if (callHost?.active || mode === "incoming-call" || mode === "in-call") return;
+      if (mode === "incoming-call" || mode === "in-call") return;
       const roomId = event.getRoomId();
       const room = roomId ? matrix.getRoom(roomId) : null;
       if (room?.getMyMembership() !== "join") return;

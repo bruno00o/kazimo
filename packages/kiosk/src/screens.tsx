@@ -186,12 +186,8 @@ export function IncomingCallScreen({ caller, verb }: { caller: Person; verb: str
   );
 }
 
-export function InCallScreen({ children }: { children?: React.ReactNode }) {
-  return (
-    <div id="call-container" style={{ position: "fixed", inset: 0, background: tokens.theme.dark.ground }}>
-      {children}
-    </div>
-  );
+export function InCallScreen() {
+  return <div style={{ position: "fixed", inset: 0, background: tokens.theme.dark.ground }} />;
 }
 
 const FACE_SIZE = "46vh";
