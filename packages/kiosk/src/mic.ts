@@ -45,7 +45,9 @@ async function micStream(label: string | null): Promise<MediaStream> {
   );
   if (!match) return fallback;
   for (const track of fallback.getTracks()) track.stop();
-  return navigator.mediaDevices.getUserMedia({ audio: { ...RAW_AUDIO, deviceId: { exact: match.deviceId } } });
+  return navigator.mediaDevices.getUserMedia({
+    audio: { ...RAW_AUDIO, deviceId: { exact: match.deviceId } },
+  });
 }
 
 export async function startMicCapture(
