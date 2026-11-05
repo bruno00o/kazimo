@@ -14,6 +14,7 @@ import type {
 import { connectDaemon } from "./link";
 import { type MicCapture, startMicCapture } from "./mic";
 import { playWake, startThinking, stopThinking } from "./sounds";
+import { createVoiceSession, type VoicePlayback } from "./voice";
 
 export interface AgentCallbacks {
   onAssistant: (tree: A2uiNode | null) => void;
@@ -29,6 +30,29 @@ export interface AgentCallbacks {
   onRingStale: (userId: string, tokens: string[]) => void;
   onDial: (event: DialEvent) => void;
 }
+
+const startSpeech = (audio: ArrayBuffer, onFinished: () => void): VoicePlayback => {
+  const url = URL.createObjectURL(new Blob([audio], { type: "audio/mpeg" }));
+  const element = new Audio(url);
+  const finish = () => {
+    URL.revokeObjectURL(url);
+    onFinished();
+  };
+  element.onended = finish;
+  element.onerror = finish;
+  element.play().catch((error) => {
+    console.error("speech playback failed", error);
+    finish();
+  });
+  return {
+    stop() {
+      element.onended = null;
+      element.onerror = null;
+      element.pause();
+      URL.revokeObjectURL(url);
+    },
+  };
+};
 
 export interface AgentHandle {
   stop: () => void;
@@ -46,45 +70,17 @@ export interface AgentHandle {
 export function startAgent(callbacks: AgentCallbacks): AgentHandle {
   let mic: string | null = null;
   let session: Promise<MicCapture | null> | null = null;
-  let voice: { element: HTMLAudioElement; url: string } | null = null;
-  let voicePlaying = false;
-  let callActive = false;
-  let suppressed = false;
   let lastFault: string | null = null;
   let lastActivity: ActivitySummary | null = null;
   let lastContacts: Contact[] | null = null;
   let lastRingDevices: RingDevices | null = null;
   let lastDialLabels: { green: string; magenta: string } | null = null;
 
-  const updateSuppression = () => {
-    const next = voicePlaying || callActive;
-    if (suppressed === next) return;
-    suppressed = next;
-    link.send({ type: next ? "playback-start" : "playback-end" });
-  };
-
-  const setVoicePlaying = (playing: boolean) => {
-    voicePlaying = playing;
-    updateSuppression();
-  };
+  const voice = createVoiceSession((message) => link.send(message), startSpeech);
 
   const play = (audio: ArrayBuffer) => {
     stopThinking();
-    if (voice) {
-      voice.element.pause();
-      URL.revokeObjectURL(voice.url);
-      setVoicePlaying(false);
-    }
-    const url = URL.createObjectURL(new Blob([audio], { type: "audio/mpeg" }));
-    const element = new Audio(url);
-    voice = { element, url };
-    element.onplay = () => setVoicePlaying(true);
-    element.onended = () => setVoicePlaying(false);
-    element.onerror = () => setVoicePlaying(false);
-    element.play().catch((error) => {
-      console.error("speech playback failed", error);
-      setVoicePlaying(false);
-    });
+    voice.play(audio);
   };
 
   const startMic = () => {
@@ -100,6 +96,7 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
     if (message.type === "config") {
       mic = message.config.mic;
       startMic();
+      voice.resync();
       if (lastFault) {
         link.send({ type: "fault", reason: lastFault });
         lastFault = null;
@@ -140,6 +137,7 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
   return {
     stop() {
       stopThinking();
+      voice.dispose();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       void session?.then((capture) => capture?.stop());
@@ -172,8 +170,7 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
       link.send({ type: "dial-labels", green, magenta });
     },
     setCallActive(active) {
-      callActive = active;
-      updateSuppression();
+      voice.setCallActive(active);
     },
     sendFault(reason) {
       lastFault = reason;

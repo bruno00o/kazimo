@@ -37,6 +37,7 @@ export interface Listener {
   forceStart(): void;
   forceEnd(): void;
   openFollowup(): void;
+  cancelCapture(): void;
   setSuppressed(suppressed: boolean): void;
 }
 
@@ -154,6 +155,12 @@ export function createListener(
     queue = queue.then(step).catch(() => {});
   };
 
+  const cancelCapture = () => {
+    enqueue(() => {
+      if (mode === "capturing") closeWindow(false);
+    });
+  };
+
   return {
     push(frame) {
       if (frame.byteLength !== FRAME_SAMPLES * 2 || backlog >= BACKLOG_MAX_FRAMES) return;
@@ -185,14 +192,17 @@ export function createListener(
     },
     openFollowup() {
       enqueue(() => {
-        if (mode !== "watching") return;
+        if (mode !== "watching" || suppressed) return;
         followup = true;
         beginCapture([]);
       });
     },
+    cancelCapture,
     setSuppressed(value) {
       suppressed = value;
-      if (value) consecutive = 0;
+      if (!value) return;
+      consecutive = 0;
+      cancelCapture();
     },
   };
 }

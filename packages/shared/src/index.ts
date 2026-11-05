@@ -169,6 +169,7 @@ export type KioskToDaemon =
   | { type: "capture-end" }
   | { type: "playback-start" }
   | { type: "playback-end" }
+  | { type: "call-state"; active: boolean }
   | { type: "fault"; reason: string }
   | { type: "activity"; activity: ActivitySummary }
   | { type: "announce"; announcement: Announcement }

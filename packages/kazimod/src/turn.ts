@@ -1,0 +1,92 @@
+import type { Listener } from "./listen";
+
+const MAX_FOLLOWUP_CHAIN = 3;
+
+export interface VoiceTurnDeps {
+  listener(): Pick<Listener, "setSuppressed" | "openFollowup" | "cancelCapture"> | null;
+  conversationAlive(): boolean;
+  endConversation(): void;
+  log(message: string): void;
+}
+
+export interface VoiceTurn {
+  exchange(): number;
+  woke(): void;
+  voiceStarted(): void;
+  voiceEnded(): void;
+  settleNextVoice(settled: boolean): void;
+  callChanged(active: boolean): void;
+  ringingChanged(ringing: boolean): void;
+  admitTranscript(text: string, exchange: number): boolean;
+}
+
+export function createVoiceTurn(deps: VoiceTurnDeps): VoiceTurn {
+  let voice = false;
+  let call = false;
+  let ringing = false;
+  let settled = false;
+  let chain = 0;
+  let exchange = 0;
+
+  const syncSuppression = () => deps.listener()?.setSuppressed(voice || call);
+
+  const openFollowup = () => {
+    const listener = deps.listener();
+    if (!listener || call || !deps.conversationAlive()) return;
+    if (chain >= MAX_FOLLOWUP_CHAIN) {
+      deps.log(`follow-up chain limit reached (${MAX_FOLLOWUP_CHAIN}); wake word required`);
+      return;
+    }
+    chain += 1;
+    deps.log(`follow-up window open (${chain}/${MAX_FOLLOWUP_CHAIN})`);
+    listener.openFollowup();
+  };
+
+  return {
+    exchange: () => exchange,
+    woke() {
+      exchange += 1;
+      chain = 0;
+    },
+    voiceStarted() {
+      voice = true;
+      syncSuppression();
+    },
+    voiceEnded() {
+      if (!voice) return;
+      voice = false;
+      syncSuppression();
+      const wasSettled = settled;
+      settled = false;
+      if (wasSettled) deps.log("follow-up skipped: exchange settled");
+      else openFollowup();
+    },
+    settleNextVoice(next) {
+      settled = next;
+    },
+    callChanged(active) {
+      if (call === active) return;
+      call = active;
+      chain = 0;
+      syncSuppression();
+      deps.endConversation();
+      deps.log(active ? "call started: conversation closed" : "call ended: no follow-up");
+    },
+    ringingChanged(next) {
+      if (next) deps.endConversation();
+      if (ringing === next) return;
+      ringing = next;
+      if (!next) return;
+      exchange += 1;
+      deps.listener()?.cancelCapture();
+    },
+    admitTranscript(text, heardDuring) {
+      if (!text.trim()) return false;
+      if (heardDuring !== exchange || call) {
+        deps.log("transcript dropped: stopped or interrupted meanwhile");
+        return false;
+      }
+      return true;
+    },
+  };
+}

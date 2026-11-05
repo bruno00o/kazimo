@@ -233,6 +233,76 @@ describe("createListener", () => {
     expect(utterances[0]?.length).toBe(2);
   });
 
+  test("a voice starting during a follow-up closes it without emitting", async () => {
+    const utterances: Uint8Array[][] = [];
+    const listener = createListener(
+      stubModels({ scores: Array(60).fill(0), speechFrames: new Set([0, 1, 2, 3, 4, 5]) }),
+      0.5,
+      { onWake: () => {}, onUtterance: (frames) => utterances.push(frames) },
+    );
+    listener.openFollowup();
+    for (let i = 0; i < 3; i++) {
+      listener.push(frame(50));
+      await flush();
+    }
+    listener.setSuppressed(true);
+    for (let i = 0; i < 40; i++) {
+      listener.push(frame(50));
+      await flush();
+    }
+    expect(utterances.length).toBe(0);
+  });
+
+  test("a voice starting during a capture after the wake word closes it without emitting", async () => {
+    const utterances: Uint8Array[][] = [];
+    const listener = createListener(
+      stubModels({ scores: [0, 0.9, 0.9, ...Array(60).fill(0)], speechFrames: new Set([0, 1, 2]) }),
+      0.5,
+      { onWake: () => {}, onUtterance: (frames) => utterances.push(frames) },
+    );
+    for (let i = 0; i < 5; i++) {
+      listener.push(frame(50));
+      await flush();
+    }
+    listener.setSuppressed(true);
+    for (let i = 0; i < 30; i++) {
+      listener.push(frame(50));
+      await flush();
+    }
+    expect(utterances.length).toBe(0);
+  });
+
+  test("suppression leaves push to talk alone", async () => {
+    const utterances: Uint8Array[][] = [];
+    const listener = createListener(stubModels({ scores: [], speechFrames: new Set() }), 0.5, {
+      onWake: () => {},
+      onUtterance: (frames) => utterances.push(frames),
+    });
+    listener.forceStart();
+    listener.push(frame(1));
+    await flush();
+    listener.setSuppressed(true);
+    listener.forceEnd();
+    await flush();
+    expect(utterances.length).toBe(1);
+  });
+
+  test("a follow-up never opens while suppressed", async () => {
+    const utterances: Uint8Array[][] = [];
+    const listener = createListener(
+      stubModels({ scores: Array(30).fill(0), speechFrames: new Set([0, 1, 2]) }),
+      0.5,
+      { onWake: () => {}, onUtterance: (frames) => utterances.push(frames) },
+    );
+    listener.setSuppressed(true);
+    listener.openFollowup();
+    for (let i = 0; i < 25; i++) {
+      listener.push(frame(50));
+      await flush();
+    }
+    expect(utterances.length).toBe(0);
+  });
+
   test("ignores frames with unexpected size", async () => {
     const wakes: number[] = [];
     const listener = createListener(

@@ -26,6 +26,7 @@ import {
 import { createListener, type Listener } from "./listen";
 import { Presence, type PresenceApi } from "./presence";
 import { currentWeather, imageSearchUrl } from "./tools";
+import { createVoiceTurn, type VoiceTurn } from "./turn";
 import { defaultWakeModelPath, loadWakeModels, type WakeModels } from "./wake";
 
 export class ServerStartError extends Schema.TaggedError<ServerStartError>()("ServerStartError", {
@@ -49,7 +50,6 @@ const log = (message: string) => console.log(`[kazimod] ${new Date().toISOString
 
 const ANNOUNCE_MAX_CHARS = 300;
 const WEATHER_REFRESH_MS = 20 * 60 * 1000;
-const MAX_FOLLOWUP_CHAIN = 3;
 const NOISY_DEBOUNCE_MS = 20_000;
 const FAULT_REASON_MAX_CHARS = 500;
 
@@ -88,8 +88,7 @@ interface SocketData {
   id: number;
   capture: Uint8Array[] | null;
   listener: Listener | null;
-  suppressFollowup: boolean;
-  followupChain: number;
+  turn: VoiceTurn;
 }
 
 interface AgentBridge {
@@ -135,25 +134,36 @@ function start(
 
     ws.send(JSON.stringify({ type: "thinking", on: true } as DaemonToKiosk));
     try {
-      await pipeline(ws, wav);
+      await pipeline(ws, wav, ws.data.turn.exchange());
     } finally {
       ws.send(JSON.stringify({ type: "thinking", on: false } as DaemonToKiosk));
     }
   };
 
-  const pipeline = async (ws: Bun.ServerWebSocket<SocketData>, wav: Uint8Array) => {
+  const sendVoice = (ws: Bun.ServerWebSocket<SocketData>, audio: Uint8Array, exchange: number) => {
+    if (ws.data.turn.exchange() !== exchange) {
+      log("voice dropped: stopped or interrupted while it was pending");
+      return false;
+    }
+    ws.send(audio);
+    return true;
+  };
+
+  const pipeline = async (ws: Bun.ServerWebSocket<SocketData>, wav: Uint8Array, exchange: number) => {
+    const { turn } = ws.data;
     const sttStarted = Date.now();
     const text = await transcribe(config.ai, wav, config.lang);
     log(`transcription (${Date.now() - sttStarted}ms): ${text}`);
-    if (!text.trim()) return;
+    if (!turn.admitTranscript(text, exchange)) return;
 
     const askStarted = Date.now();
     const reply = await agent.ask(text);
     for (const report of reply.reports) log(`tool: ${report}`);
     log(`agent (${Date.now() - askStarted}ms): ${reply.speech}`);
-    if (!reply.speech.trim()) return;
+    if (!reply.speech.trim() || turn.exchange() !== exchange) return;
 
     const sendTree = (tree: A2uiNode | null) => {
+      if (turn.exchange() !== exchange) return;
       const message: DaemonToKiosk = { type: "assistant", tree };
       ws.send(JSON.stringify(message));
     };
@@ -197,8 +207,7 @@ function start(
     const audio = await speak(config.ai, reply.speech, config.lang);
     if (audio) {
       log(`tts (${Date.now() - ttsStarted}ms): ${audio.byteLength} bytes`);
-      ws.data.suppressFollowup = reply.final;
-      ws.send(audio);
+      if (sendVoice(ws, audio, exchange)) turn.settleNextVoice(reply.final);
     } else {
       log(`tts skipped: no reference file and no catalog voice for "${config.lang}"`);
     }
@@ -208,8 +217,9 @@ function start(
   const announceNoisy = async (ws: Bun.ServerWebSocket<SocketData>) => {
     ws.send(JSON.stringify({ type: "noisy" } as DaemonToKiosk));
     if (!config.ai.key) return;
+    const exchange = ws.data.turn.exchange();
     const audio = await speak(config.ai, noisyLine(config.lang), config.lang);
-    if (audio) ws.send(audio);
+    if (audio) sendVoice(ws, audio, exchange);
   };
 
   const handleUtterance = (
@@ -234,6 +244,21 @@ function start(
     void announceNoisy(ws).catch((error) => log(`noisy feedback failed: ${error}`));
   };
 
+  const socketData = (): SocketData => {
+    const data: SocketData = {
+      id: Date.now(),
+      capture: null,
+      listener: null,
+      turn: createVoiceTurn({
+        listener: () => data.listener,
+        conversationAlive: agent.conversationAlive,
+        endConversation: agent.endConversation,
+        log,
+      }),
+    };
+    return data;
+  };
+
   const server = Bun.serve<SocketData>({
     port: config.port,
     development: isDev && { hmr: true, console: true },
@@ -255,13 +280,7 @@ function start(
     async fetch(req, srv) {
       const p = new URL(req.url).pathname;
 
-      if (
-        p === "/ws" &&
-        srv.upgrade(req, {
-          data: { id: Date.now(), capture: null, listener: null, suppressFollowup: false, followupChain: 0 },
-        })
-      )
-        return;
+      if (p === "/ws" && srv.upgrade(req, { data: socketData() })) return;
 
       if (p.startsWith(IMAGE_ROUTE_PREFIX)) {
         return (await serveCachedImage(p)) ?? new Response("not found", { status: 404 });
@@ -293,7 +312,7 @@ function start(
             {
               onWake() {
                 log("wake word detected");
-                ws.data.followupChain = 0;
+                ws.data.turn.woke();
                 const wake: DaemonToKiosk = { type: "wake" };
                 ws.send(JSON.stringify(wake));
               },
@@ -327,7 +346,7 @@ function start(
         else if (msg.type === "event") log(`kiosk event: ${msg.name}`);
         else if (msg.type === "activity") {
           bridge.setActivity(msg.activity);
-          if (msg.activity.ringing) agent.endConversation();
+          ws.data.turn.ringingChanged(msg.activity.ringing !== null);
           log(
             `activity: ${msg.activity.unread.length} unread, ${msg.activity.missed.length} missed` +
               (msg.activity.ringing ? `, ringing from ${msg.activity.ringing.from}` : ""),
@@ -347,28 +366,17 @@ function start(
         } else if (msg.type === "announce") {
           if (config.ai.key) {
             const text = announcementText(config.lang, msg.announcement);
+            const exchange = ws.data.turn.exchange();
             void speak(config.ai, text, config.lang)
               .then((audio) => {
-                if (audio) ws.send(audio);
+                if (audio) sendVoice(ws, audio, exchange);
               })
               .catch((error) => log(`announce failed: ${error}`));
           }
-        } else if (msg.type === "playback-start") ws.data.listener?.setSuppressed(true);
-        else if (msg.type === "playback-end") {
-          ws.data.listener?.setSuppressed(false);
-          const settled = ws.data.suppressFollowup;
-          ws.data.suppressFollowup = false;
-          if (settled) log("follow-up skipped: exchange settled");
-          else if (ws.data.listener && agent.conversationAlive()) {
-            if (ws.data.followupChain >= MAX_FOLLOWUP_CHAIN) {
-              log(`follow-up chain limit reached (${MAX_FOLLOWUP_CHAIN}); wake word required`);
-            } else {
-              ws.data.followupChain += 1;
-              log(`follow-up window open (${ws.data.followupChain}/${MAX_FOLLOWUP_CHAIN})`);
-              ws.data.listener.openFollowup();
-            }
-          }
-        } else if (msg.type === "fault") log(`kiosk fault: ${msg.reason.slice(0, FAULT_REASON_MAX_CHARS)}`);
+        } else if (msg.type === "playback-start") ws.data.turn.voiceStarted();
+        else if (msg.type === "playback-end") ws.data.turn.voiceEnded();
+        else if (msg.type === "call-state") ws.data.turn.callChanged(msg.active);
+        else if (msg.type === "fault") log(`kiosk fault: ${msg.reason.slice(0, FAULT_REASON_MAX_CHARS)}`);
         else if (msg.type === "capture-start") {
           if (ws.data.listener) ws.data.listener.forceStart();
           else ws.data.capture = [];
