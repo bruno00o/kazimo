@@ -70,6 +70,7 @@ import { ensureCryptoIdentity, secretStorageCallbacks } from "./crypto";
 import { plainMediaUrl } from "./media";
 import { captionOf, loadRecentPhotos, photoFromEvent } from "./photos";
 import { type RingStateEntry, ringContentWithoutTokens, ringDevicesByUser, ringDevicesDiffer } from "./ring";
+import { untilSynced } from "./sync";
 
 const PHOTO_ROTATE_MS = 30_000;
 const PHOTO_POOL_SIZE = 20;
@@ -197,11 +198,18 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       matrix.stopClient();
       return;
     }
-    await new Promise<void>((resolve) => matrix.once(ClientEvent.Sync, () => resolve()));
+    let syncFaultReported = false;
+    const synced = await untilSynced(matrix, () => {
+      callbacks.setState({ kind: "degraded" });
+      if (syncFaultReported) return;
+      syncFaultReported = true;
+      callbacks.reportFault("matrix sync error");
+    });
     if (stopped) {
       matrix.stopClient();
       return;
     }
+    if (!synced) throw new Error("matrix stopped before its first sync");
 
     await ensureCryptoIdentity(matrix, config.recoveryPassphrase).catch((error) =>
       console.error("crypto identity setup failed", error),
