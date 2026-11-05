@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isNightHour } from "./night";
+import { isNightHour, screenThemeClass } from "./night";
 
 describe("isNightHour", () => {
   test("wrapping window 22-7", () => {
@@ -21,5 +21,12 @@ describe("isNightHour", () => {
 
   test("empty window never night", () => {
     expect(isNightHour(3, 8, 8)).toBe(false);
+  });
+});
+
+describe("screenThemeClass", () => {
+  test("the night is always dark, the day stays light", () => {
+    expect(screenThemeClass(true)).toBe("theme-dark");
+    expect(screenThemeClass(false)).toBe("theme-light");
   });
 });

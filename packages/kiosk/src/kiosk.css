@@ -29,6 +29,7 @@
   --ink-soft: var(--kz-theme-dark-inkSoft);
   --ink-faint: var(--kz-theme-dark-inkFaint);
   --glow: var(--kz-theme-dark-glow);
+  --card-ground: var(--kz-theme-dark-surface);
 }
 
 .theme-light {
@@ -37,6 +38,7 @@
   --ink-soft: var(--kz-theme-light-inkSoft);
   --ink-faint: var(--kz-theme-light-inkFaint);
   --glow: var(--kz-theme-light-glow);
+  --card-ground: color-mix(in srgb, var(--kz-color-blueSoft) 45%, var(--kz-theme-light-ground));
 }
 
 .aurora {
@@ -216,7 +218,7 @@
   height: 44vh;
   padding: 2vh;
   border-radius: var(--kz-radius-card);
-  background: var(--ground);
+  background: var(--kz-theme-light-ground);
   box-shadow: var(--kz-color-shadow);
   z-index: 1;
 }
@@ -286,7 +288,7 @@
   gap: 2vh;
   padding: 4vh 4vw;
   border-radius: var(--kz-radius-card);
-  background: color-mix(in srgb, var(--kz-color-blueSoft) 45%, var(--ground));
+  background: var(--card-ground);
   overflow: hidden;
 }
 

@@ -7,7 +7,13 @@ import { A2uiView, ICONS } from "./a2ui";
 import { type BadgeGroup, badgeFor } from "./activity";
 import { faceMarkers } from "./faces";
 import { stringsFor } from "./i18n";
+import { screenThemeClass } from "./night";
 import { useKioskState } from "./state";
+
+function useScreenClass() {
+  const { night } = useKioskState();
+  return `screen ${screenThemeClass(night)}`;
+}
 
 function Aurora({ periodMs, color }: { periodMs: number; color?: string }) {
   const style = {
@@ -165,8 +171,9 @@ export function IdleScreen({
 }
 
 export function IncomingCallScreen({ caller, verb }: { caller: Person; verb: string }) {
+  const screenClass = useScreenClass();
   return (
-    <div className="screen theme-light">
+    <div className={screenClass}>
       <Aurora periodMs={tokens.breath.callMs} />
       <div className="rings" style={{ width: "34vh", height: "34vh" }}>
         <div className="ring" />
@@ -208,11 +215,12 @@ export function FacesScreen({
   focused: number;
   activity?: ActivitySummary;
 }) {
+  const screenClass = useScreenClass();
   const person = people[focused];
   if (!person) return null;
   const markers = faceMarkers(activity, person.userId);
   return (
-    <div className="screen theme-light">
+    <div className={screenClass}>
       <Aurora periodMs={tokens.breath.idleMs} />
       <FaceNeighbour person={people[focused - 1]} side="previous" />
       <FaceNeighbour person={people[focused + 1]} side="next" />
@@ -241,8 +249,9 @@ export function FacesScreen({
 }
 
 export function MessageScreen({ from, text, photo }: { from: Person; text?: string; photo?: PhotoRef }) {
+  const screenClass = useScreenClass();
   return (
-    <div className="screen theme-light">
+    <div className={screenClass}>
       <Aurora periodMs={tokens.breath.idleMs} />
       {photo && <img className="message-photo" src={photo.url} alt="" />}
       <div className="sender">{from.displayName}</div>
@@ -253,16 +262,18 @@ export function MessageScreen({ from, text, photo }: { from: Person; text?: stri
 }
 
 export function AssistantScreen({ tree }: { tree: A2uiNode }) {
+  const screenClass = useScreenClass();
   return (
-    <div className="screen theme-light">
+    <div className={screenClass}>
       <A2uiView tree={tree} />
     </div>
   );
 }
 
 export function DegradedScreen({ title }: { title: string }) {
+  const screenClass = useScreenClass();
   return (
-    <div className="screen theme-light">
+    <div className={screenClass}>
       <Aurora periodMs={tokens.breath.idleMs} color="rgba(95, 99, 104, 0.14)" />
       <div className="degraded-title">{title}</div>
     </div>
@@ -296,8 +307,9 @@ export function PairingScreen({ userId, code }: { userId: string; code: string }
   const { lang } = useKioskState();
   const strings = stringsFor(lang);
   const source = usePairingQr(userId, code);
+  const screenClass = useScreenClass();
   return (
-    <div className="screen theme-light">
+    <div className={screenClass}>
       <Aurora periodMs={tokens.breath.idleMs} />
       {source && <img className="pairing-qr" src={source} alt="" />}
       <div className="pairing-code">{formatPairingCode(code)}</div>
