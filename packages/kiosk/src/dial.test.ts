@@ -13,6 +13,7 @@ const at = (mode: KioskState["kind"], extra: Partial<DialContext> = {}): DialCon
   mode,
   unread: 0,
   hasFaces: true,
+  voicePlaying: false,
   ...extra,
 });
 
@@ -82,9 +83,47 @@ describe("call states keep their buttons", () => {
   });
 });
 
+describe("a voice is playing", () => {
+  test("magenta stops it outside calls, whatever the screen", () => {
+    for (const mode of ["idle", "message", "assistant", "faces", "degraded"] as const) {
+      expect(dialIntentFor(MAGENTA, at(mode, { voicePlaying: true }))).toEqual({ kind: "stop-voice" });
+    }
+  });
+
+  test("magenta keeps its call meaning", () => {
+    expect(dialIntentFor(MAGENTA, at("incoming-call", { voicePlaying: true }))).toEqual({ kind: "decline" });
+    expect(dialIntentFor(MAGENTA, at("in-call", { voicePlaying: true }))).toEqual({ kind: "hang-up" });
+  });
+
+  test("green keeps its meaning", () => {
+    expect(dialIntentFor(GREEN, at("faces", { voicePlaying: true }))).toEqual({ kind: "call-face" });
+    expect(dialIntentFor(GREEN, at("idle", { voicePlaying: true, unread: 1 }))).toEqual({
+      kind: "show-unread",
+    });
+  });
+
+  test("the magenta label says stop in every language", () => {
+    const expected: Record<string, string> = { en: "Stop", fr: "Arrêter", es: "Detener", "pt-PT": "Parar" };
+    for (const [lang, label] of Object.entries(expected)) {
+      const [, magenta] = dialLabelsFor(
+        { mode: "assistant", unread: 0, focusedName: null, voicePlaying: true },
+        stringsFor(lang),
+      );
+      expect(magenta).toBe(label);
+    }
+  });
+
+  test("the call labels stay during a voice", () => {
+    expect(dialLabelsFor({ mode: "in-call", unread: 0, focusedName: null, voicePlaying: true }, pt)).toEqual([
+      "",
+      "Desligar",
+    ]);
+  });
+});
+
 describe("dial labels", () => {
   const labels = (mode: KioskState["kind"], unread = 0, focusedName: string | null = null) =>
-    dialLabelsFor({ mode, unread, focusedName }, pt);
+    dialLabelsFor({ mode, unread, focusedName, voicePlaying: false }, pt);
 
   test("faces name the person green would call", () => {
     expect(labels("faces", 0, "Maria")).toEqual(["Ligar Maria", "Voltar"]);
@@ -108,7 +147,7 @@ describe("dial labels", () => {
 
   test("labels never exceed what the Dial accepts", () => {
     const [green] = dialLabelsFor(
-      { mode: "faces", unread: 0, focusedName: "Maria da Conceição Albuquerque" },
+      { mode: "faces", unread: 0, focusedName: "Maria da Conceição Albuquerque", voicePlaying: false },
       pt,
     );
     expect([...green].length).toBe(24);
@@ -117,7 +156,10 @@ describe("dial labels", () => {
 
   test("every language fills the name in", () => {
     for (const lang of ["en", "fr", "es", "pt-PT"]) {
-      const [green] = dialLabelsFor({ mode: "faces", unread: 0, focusedName: "Rui" }, stringsFor(lang));
+      const [green] = dialLabelsFor(
+        { mode: "faces", unread: 0, focusedName: "Rui", voicePlaying: false },
+        stringsFor(lang),
+      );
       expect(green).toContain("Rui");
       expect(green).not.toContain("{name}");
     }

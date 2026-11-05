@@ -14,6 +14,7 @@ export interface VoiceTurn {
   woke(): void;
   voiceStarted(): void;
   voiceEnded(): void;
+  voiceStopped(): void;
   settleNextVoice(settled: boolean): void;
   callChanged(active: boolean): void;
   ringingChanged(ringing: boolean): void;
@@ -60,6 +61,13 @@ export function createVoiceTurn(deps: VoiceTurnDeps): VoiceTurn {
       settled = false;
       if (wasSettled) deps.log("follow-up skipped: exchange settled");
       else openFollowup();
+    },
+    voiceStopped() {
+      voice = false;
+      settled = false;
+      exchange += 1;
+      syncSuppression();
+      deps.log("voice stopped from the dial: no follow-up");
     },
     settleNextVoice(next) {
       settled = next;

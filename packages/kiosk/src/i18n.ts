@@ -10,6 +10,7 @@ export interface Strings {
   dialHangUp: string;
   dialCall: string;
   dialBack: string;
+  dialStop: string;
   dialShowMessage: string;
   dialNextMessage: string;
 }
@@ -26,6 +27,7 @@ const en: Strings = {
   dialHangUp: "Hang up",
   dialCall: "Call {name}",
   dialBack: "Back",
+  dialStop: "Stop",
   dialShowMessage: "Show message",
   dialNextMessage: "Next message",
 };
@@ -42,6 +44,7 @@ const fr: Strings = {
   dialHangUp: "Raccrocher",
   dialCall: "Appeler {name}",
   dialBack: "Retour",
+  dialStop: "Arrêter",
   dialShowMessage: "Voir le message",
   dialNextMessage: "Message suivant",
 };
@@ -58,6 +61,7 @@ const ptPT: Strings = {
   dialHangUp: "Desligar",
   dialCall: "Ligar {name}",
   dialBack: "Voltar",
+  dialStop: "Parar",
   dialShowMessage: "Ver mensagem",
   dialNextMessage: "Mensagem seguinte",
 };
@@ -74,6 +78,7 @@ const es: Strings = {
   dialHangUp: "Colgar",
   dialCall: "Llamar a {name}",
   dialBack: "Volver",
+  dialStop: "Detener",
   dialShowMessage: "Ver mensaje",
   dialNextMessage: "Siguiente mensaje",
 };

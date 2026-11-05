@@ -74,6 +74,7 @@ export function KioskStateProvider({ children }: { children: ReactNode }) {
         onHistoryRequest: (id) => agent.sendHistory(id, []),
         onRingStale: () => {},
         onDial: () => {},
+        onVoicePlaying: () => {},
       });
       return agent.stop;
     }
@@ -92,6 +93,7 @@ export function KioskStateProvider({ children }: { children: ReactNode }) {
       reportPaired: setPaired,
       reportDialLabels: (green, magenta) => agent?.sendDialLabels(green, magenta),
       announce: (announcement) => agent?.sendAnnounce(announcement),
+      stopVoice: () => void agent?.stopVoice(),
       reportFault: (reason) => agent?.sendFault(reason),
     });
     agent = startAgent({
@@ -114,6 +116,7 @@ export function KioskStateProvider({ children }: { children: ReactNode }) {
       },
       onRingStale: handle.dropRingTokens,
       onDial: handle.dialEvent,
+      onVoicePlaying: handle.setVoicePlaying,
     });
     return () => {
       agent?.stop();

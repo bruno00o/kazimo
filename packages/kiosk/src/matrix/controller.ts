@@ -104,6 +104,7 @@ export interface KioskCallbacks {
   reportPaired: (paired: boolean) => void;
   reportDialLabels: (green: string, magenta: string) => void;
   announce: (announcement: Announcement) => void;
+  stopVoice: () => void;
   reportFault: (reason: string) => void;
 }
 
@@ -119,6 +120,7 @@ export interface KioskHandle {
   dropRingTokens: (userId: string, tokens: string[]) => void;
   dialEvent: (event: DialEvent) => void;
   setPresence: (presence: Presence) => void;
+  setVoicePlaying: (playing: boolean) => void;
 }
 
 const INTERRUPTIBLE_MODES = new Set<KioskState["kind"]>(["idle", "message", "assistant"]);
@@ -157,6 +159,8 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
   let historySink: ((roomId: string, limit: number) => Promise<HistoryMessage[]>) | null = null;
   let ringStaleSink: ((userId: string, tokens: string[]) => void) | null = null;
   let dialSink: ((event: DialEvent) => void) | null = null;
+  let voiceSink: (() => void) | null = null;
+  let voicePlaying = false;
   let pairingAttempts = 0;
   let presence: Presence = "unknown";
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -320,7 +324,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     const reportDialLabels = () => {
       const focused = mode === "faces" ? (facePeople[focusedFace]?.displayName ?? null) : null;
       const [green, magenta] = dialLabelsFor(
-        { mode, unread: activity.unread.length, focusedName: focused },
+        { mode, unread: activity.unread.length, focusedName: focused, voicePlaying },
         strings,
       );
       const encoded = `${green}\n${magenta}`;
@@ -328,6 +332,8 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       lastDialLabels = encoded;
       callbacks.reportDialLabels(green, magenta);
     };
+
+    voiceSink = reportDialLabels;
 
     const show = (state: KioskState) => {
       if (state.kind !== "incoming-call") stopRinging();
@@ -591,6 +597,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         mode,
         unread: activity.unread.length,
         hasFaces: event.t === "wheel" && mode !== "faces" && currentFaces().length > 0,
+        voicePlaying,
       });
       switch (intent.kind) {
         case "answer":
@@ -609,6 +616,8 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
           return void showNextUnread();
         case "back-to-idle":
           return showIdle();
+        case "stop-voice":
+          return callbacks.stopVoice();
         case "none":
           return;
       }
@@ -1099,6 +1108,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       historySink = null;
       ringStaleSink = null;
       dialSink = null;
+      voiceSink = null;
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
       void callHost?.hangup();
@@ -1135,6 +1145,10 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     },
     setPresence(next) {
       presence = next;
+    },
+    setVoicePlaying(playing) {
+      voicePlaying = playing;
+      voiceSink?.();
     },
   };
 }

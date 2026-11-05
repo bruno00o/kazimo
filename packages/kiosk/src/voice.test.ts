@@ -7,6 +7,7 @@ const AUDIO = new ArrayBuffer(4);
 function harness() {
   const sent: KioskToDaemon["type"][] = [];
   const messages: KioskToDaemon[] = [];
+  const playing: boolean[] = [];
   const finishers: Array<() => void> = [];
   const stopped: number[] = [];
   const session = createVoiceSession(
@@ -19,16 +20,18 @@ function harness() {
       finishers.push(onFinished);
       return { stop: () => stopped.push(index) };
     },
+    (value) => playing.push(value),
   );
-  return { session, sent, messages, finishers, stopped };
+  return { session, sent, messages, playing, finishers, stopped };
 }
 
 describe("voice session", () => {
   test("a voice announces its start and its end", () => {
-    const { session, sent, finishers } = harness();
+    const { session, sent, playing, finishers } = harness();
     session.play(AUDIO);
     finishers[0]?.();
     expect(sent).toEqual(["playback-start", "playback-end"]);
+    expect(playing).toEqual([true, false]);
   });
 
   test("a call never sends a playback end", () => {
@@ -71,6 +74,34 @@ describe("voice session", () => {
     expect(sent).toEqual(["playback-start", "playback-end"]);
   });
 
+  test("stopping cuts the voice and sends no end", () => {
+    const { session, sent, playing, finishers, stopped } = harness();
+    session.play(AUDIO);
+    expect(session.stop()).toBe(true);
+    finishers[0]?.();
+    expect(stopped).toEqual([0]);
+    expect(sent).toEqual(["playback-start", "voice-stopped"]);
+    expect(playing).toEqual([true, false]);
+  });
+
+  test("stopping with nothing playing does nothing", () => {
+    const { session, sent } = harness();
+    expect(session.stop()).toBe(false);
+    expect(sent).toEqual([]);
+  });
+
+  test("audio already on the wire at the stop is dropped until the daemon acknowledges", () => {
+    const { session, sent, finishers } = harness();
+    session.play(AUDIO);
+    session.stop();
+    session.play(AUDIO);
+    expect(finishers.length).toBe(1);
+    session.acknowledgeStop();
+    session.play(AUDIO);
+    expect(finishers.length).toBe(2);
+    expect(sent).toEqual(["playback-start", "voice-stopped", "playback-start"]);
+  });
+
   test("a reconnection restores the state on a fresh daemon listener", () => {
     const { session, sent } = harness();
     session.setCallActive(true);
@@ -78,5 +109,14 @@ describe("voice session", () => {
     sent.length = 0;
     session.resync();
     expect(sent).toEqual(["call-state", "playback-start"]);
+  });
+
+  test("a reconnection lifts a stop whose acknowledgement was lost", () => {
+    const { session, finishers } = harness();
+    session.play(AUDIO);
+    session.stop();
+    session.resync();
+    session.play(AUDIO);
+    expect(finishers.length).toBe(2);
   });
 });

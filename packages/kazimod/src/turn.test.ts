@@ -136,6 +136,42 @@ describe("calls close the conversation", () => {
   });
 });
 
+describe("the dial stops a voice", () => {
+  test("stopping releases the microphone without any follow-up", () => {
+    const { turn, calls } = harness();
+    turn.voiceStarted();
+    turn.voiceStopped();
+    expect(calls.at(-1)).toBe("suppressed:false");
+    expect(count(calls, "followup")).toBe(0);
+  });
+
+  test("a late end after the stop opens nothing", () => {
+    const { turn, calls } = harness();
+    turn.voiceStarted();
+    turn.voiceStopped();
+    turn.voiceEnded();
+    expect(count(calls, "followup")).toBe(0);
+  });
+
+  test("a reply pending at the stop is invalidated, the next one is not", () => {
+    const { turn } = harness();
+    const pending = turn.exchange();
+    turn.voiceStarted();
+    turn.voiceStopped();
+    expect(turn.exchange()).not.toBe(pending);
+    expect(turn.admitTranscript("que tempo faz", pending)).toBe(false);
+    expect(turn.admitTranscript("que tempo faz", turn.exchange())).toBe(true);
+  });
+
+  test("the conversation survives a stop for the next wake", () => {
+    const { turn, calls, state } = harness();
+    turn.voiceStarted();
+    turn.voiceStopped();
+    expect(state.alive).toBe(true);
+    expect(count(calls, "end")).toBe(0);
+  });
+});
+
 describe("with a real listener", () => {
   const FRAME_BYTES = 1280 * 2;
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));

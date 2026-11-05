@@ -29,6 +29,7 @@ export interface AgentCallbacks {
   onHistoryRequest: (id: number, roomId: string, limit: number) => void;
   onRingStale: (userId: string, tokens: string[]) => void;
   onDial: (event: DialEvent) => void;
+  onVoicePlaying: (playing: boolean) => void;
 }
 
 const startSpeech = (audio: ArrayBuffer, onFinished: () => void): VoicePlayback => {
@@ -64,6 +65,7 @@ export interface AgentHandle {
   sendPhotosResult: (id: number, result: PhotosResult) => void;
   sendDialLabels: (green: string, magenta: string) => void;
   setCallActive: (active: boolean) => void;
+  stopVoice: () => boolean;
   sendFault: (reason: string) => void;
 }
 
@@ -76,7 +78,7 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
   let lastRingDevices: RingDevices | null = null;
   let lastDialLabels: { green: string; magenta: string } | null = null;
 
-  const voice = createVoiceSession((message) => link.send(message), startSpeech);
+  const voice = createVoiceSession((message) => link.send(message), startSpeech, callbacks.onVoicePlaying);
 
   const play = (audio: ArrayBuffer) => {
     stopThinking();
@@ -120,6 +122,7 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
       callbacks.onHistoryRequest(message.id, message.roomId, message.limit);
     else if (message.type === "ring-stale") callbacks.onRingStale(message.userId, message.tokens);
     else if (message.type === "dial") callbacks.onDial(message.event);
+    else if (message.type === "voice-stop-ack") voice.acknowledgeStop();
   }, play);
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -171,6 +174,10 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
     },
     setCallActive(active) {
       voice.setCallActive(active);
+    },
+    stopVoice() {
+      stopThinking();
+      return voice.stop();
     },
     sendFault(reason) {
       lastFault = reason;

@@ -375,7 +375,10 @@ function start(
           }
         } else if (msg.type === "playback-start") ws.data.turn.voiceStarted();
         else if (msg.type === "playback-end") ws.data.turn.voiceEnded();
-        else if (msg.type === "call-state") ws.data.turn.callChanged(msg.active);
+        else if (msg.type === "voice-stopped") {
+          ws.data.turn.voiceStopped();
+          ws.send(JSON.stringify({ type: "voice-stop-ack" } as DaemonToKiosk));
+        } else if (msg.type === "call-state") ws.data.turn.callChanged(msg.active);
         else if (msg.type === "fault") log(`kiosk fault: ${msg.reason.slice(0, FAULT_REASON_MAX_CHARS)}`);
         else if (msg.type === "capture-start") {
           if (ws.data.listener) ws.data.listener.forceStart();

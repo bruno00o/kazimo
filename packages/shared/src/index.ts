@@ -160,7 +160,8 @@ export type DaemonToKiosk =
   | { type: "show-photos"; id: number; userId: string | null }
   | { type: "history-request"; id: number; roomId: string; limit: number }
   | { type: "ring-stale"; userId: string; tokens: string[] }
-  | { type: "dial"; event: DialEvent };
+  | { type: "dial"; event: DialEvent }
+  | { type: "voice-stop-ack" };
 
 export type KioskToDaemon =
   | { type: "ready" }
@@ -169,6 +170,7 @@ export type KioskToDaemon =
   | { type: "capture-end" }
   | { type: "playback-start" }
   | { type: "playback-end" }
+  | { type: "voice-stopped" }
   | { type: "call-state"; active: boolean }
   | { type: "fault"; reason: string }
   | { type: "activity"; activity: ActivitySummary }

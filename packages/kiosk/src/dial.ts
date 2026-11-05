@@ -10,15 +10,19 @@ export type DialIntent =
   | { kind: "call-face" }
   | { kind: "show-unread" }
   | { kind: "back-to-idle" }
+  | { kind: "stop-voice" }
   | { kind: "none" };
 
 export interface DialContext {
   mode: KioskState["kind"];
   unread: number;
   hasFaces: boolean;
+  voicePlaying: boolean;
 }
 
 const WHEEL_ENTERS_FACES = new Set<KioskState["kind"]>(["idle", "message", "assistant"]);
+
+const CALL_MODES = new Set<KioskState["kind"]>(["incoming-call", "in-call"]);
 
 const NONE: DialIntent = { kind: "none" };
 
@@ -30,6 +34,7 @@ export const dialIntentFor = (event: DialEvent, context: DialContext): DialInten
   }
   if (event.t !== "button" || event.k !== "press") return NONE;
   const green = event.b === "green";
+  if (!green && context.voicePlaying && !CALL_MODES.has(mode)) return { kind: "stop-voice" };
   switch (mode) {
     case "incoming-call":
       return green ? { kind: "answer" } : { kind: "decline" };
@@ -51,6 +56,7 @@ export interface DialLabelContext {
   mode: KioskState["kind"];
   unread: number;
   focusedName: string | null;
+  voicePlaying: boolean;
 }
 
 const fitted = (label: string) => [...label].slice(0, DIAL_LABEL_MAX_LENGTH).join("");
@@ -77,5 +83,6 @@ const labelsOf = (context: DialLabelContext, strings: Strings): [string, string]
 
 export const dialLabelsFor = (context: DialLabelContext, strings: Strings): [string, string] => {
   const [green, magenta] = labelsOf(context, strings);
-  return [fitted(green), fitted(magenta)];
+  const stoppable = context.voicePlaying && !CALL_MODES.has(context.mode);
+  return [fitted(green), fitted(stoppable ? strings.dialStop : magenta)];
 };
