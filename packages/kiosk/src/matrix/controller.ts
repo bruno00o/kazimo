@@ -9,6 +9,7 @@ import {
   codesMatch,
   contactStateKeyOf,
   type DialEvent,
+  type DialLabelSet,
   FRAME_EVENT_TYPE,
   type FrameContact,
   type HistoryMessage,
@@ -103,7 +104,7 @@ export interface KioskCallbacks {
   reportContacts: (contacts: Contact[]) => void;
   reportRingDevices: (devices: RingDevices) => void;
   reportPaired: (paired: boolean) => void;
-  reportDialLabels: (green: string, magenta: string) => void;
+  reportDialLabels: (labels: DialLabelSet) => void;
   announce: (announcement: Announcement) => void;
   stopVoice: () => void;
   reportFault: (reason: string) => void;
@@ -309,16 +310,13 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
 
     const strings = stringsFor(config.lang);
     let lastDialLabels = "";
+    let shown: KioskState = { kind: "idle", photo: null };
     const reportDialLabels = () => {
-      const focused = mode === "faces" ? (facePeople[focusedFace]?.displayName ?? null) : null;
-      const [green, magenta] = dialLabelsFor(
-        { mode, unread: activity.unread.length, focusedName: focused, voicePlaying },
-        strings,
-      );
-      const encoded = `${green}\n${magenta}`;
+      const labels = dialLabelsFor({ state: shown, unread: activity.unread.length, voicePlaying }, strings);
+      const encoded = JSON.stringify(labels);
       if (encoded === lastDialLabels) return;
       lastDialLabels = encoded;
-      callbacks.reportDialLabels(green, magenta);
+      callbacks.reportDialLabels(labels);
     };
 
     voiceSink = reportDialLabels;
@@ -326,6 +324,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     const show = (state: KioskState) => {
       if (state.kind !== "incoming-call") stopRinging();
       mode = state.kind;
+      shown = state;
       reportDialLabels();
       callbacks.setState(state);
     };

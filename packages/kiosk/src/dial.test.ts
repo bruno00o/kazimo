@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { DialEvent, KioskState } from "@kazimo/shared";
+import type { DialEvent, KioskState, Person } from "@kazimo/shared";
 import { type DialContext, dialIntentFor, dialLabelsFor } from "./dial";
-import { stringsFor } from "./i18n";
+import { type Strings, stringsFor } from "./i18n";
 
 const WHEEL_UP: DialEvent = { t: "wheel", d: 1 };
 const WHEEL_DOWN: DialEvent = { t: "wheel", d: -1 };
@@ -18,6 +18,33 @@ const at = (mode: KioskState["kind"], extra: Partial<DialContext> = {}): DialCon
 });
 
 const pt = stringsFor("pt-PT");
+const LANGS = ["en", "fr", "es", "pt-PT"];
+
+const person = (displayName: string): Person => ({
+  userId: `@${displayName.toLowerCase().replace(/\W/g, "")}:example.org`,
+  displayName,
+  avatarUrl: null,
+});
+
+const screens = {
+  idle: (): KioskState => ({ kind: "idle", photo: null }),
+  faces: (names: string[], focused = 0): KioskState => ({
+    kind: "faces",
+    people: names.map(person),
+    focused,
+  }),
+  ringing: (name: string): KioskState => ({ kind: "incoming-call", caller: person(name) }),
+  inCall: (name: string): KioskState => ({ kind: "in-call", caller: person(name) }),
+  message: (): KioskState => ({ kind: "message", from: person("Rui"), text: "Olá" }),
+  assistant: (): KioskState => ({ kind: "assistant", tree: { kind: "text", text: "Sol" } }),
+  degraded: (): KioskState => ({ kind: "degraded" }),
+};
+
+const labelsOn = (
+  state: KioskState,
+  { unread = 0, voicePlaying = false }: { unread?: number; voicePlaying?: boolean } = {},
+  strings: Strings = pt,
+) => dialLabelsFor({ state, unread, voicePlaying }, strings);
 
 describe("wheel", () => {
   test("turning either way from idle enters the faces", () => {
@@ -102,66 +129,146 @@ describe("a voice is playing", () => {
     });
   });
 
-  test("the magenta label says stop in every language", () => {
+  test("the magenta label says stop in every language, with the stop icon", () => {
     const expected: Record<string, string> = { en: "Stop", fr: "Arrêter", es: "Detener", "pt-PT": "Parar" };
     for (const [lang, label] of Object.entries(expected)) {
-      const [, magenta] = dialLabelsFor(
-        { mode: "assistant", unread: 0, focusedName: null, voicePlaying: true },
-        stringsFor(lang),
-      );
-      expect(magenta).toBe(label);
+      const { plain, rich } = labelsOn(screens.assistant(), { voicePlaying: true }, stringsFor(lang));
+      expect(plain).toEqual({ green: "", magenta: label });
+      expect(rich).toEqual({ green: "", magenta: label, mi: "stop" });
     }
   });
 
+  test("in faces the voice takes magenta, green still calls the person", () => {
+    expect(labelsOn(screens.faces(["Rui", "Maria"], 1), { voicePlaying: true }).rich).toEqual({
+      green: "Ligar",
+      magenta: "Parar",
+      title: "Maria",
+      at: 2,
+      of: 2,
+      gi: "call",
+      mi: "stop",
+    });
+  });
+
   test("the call labels stay during a voice", () => {
-    expect(dialLabelsFor({ mode: "in-call", unread: 0, focusedName: null, voicePlaying: true }, pt)).toEqual([
-      "",
-      "Desligar",
-    ]);
+    const { plain, rich } = labelsOn(screens.inCall("João"), { voicePlaying: true });
+    expect(plain).toEqual({ green: "", magenta: "Desligar" });
+    expect(rich).toEqual({ green: "", magenta: "Desligar", title: "João", mi: "hangup" });
   });
 });
 
-describe("dial labels", () => {
-  const labels = (mode: KioskState["kind"], unread = 0, focusedName: string | null = null) =>
-    dialLabelsFor({ mode, unread, focusedName, voicePlaying: false }, pt);
-
+describe("plain labels, for a Dial without the extension", () => {
   test("faces name the person green would call", () => {
-    expect(labels("faces", 0, "Maria")).toEqual(["Ligar Maria", "Voltar"]);
+    expect(labelsOn(screens.faces(["Maria"])).plain).toEqual({ green: "Ligar Maria", magenta: "Voltar" });
   });
 
   test("idle offers the unread only when there is one", () => {
-    expect(labels("idle", 2)).toEqual(["Ver mensagem", ""]);
-    expect(labels("idle")).toEqual(["", ""]);
+    expect(labelsOn(screens.idle(), { unread: 2 }).plain).toEqual({ green: "Ver mensagem", magenta: "" });
+    expect(labelsOn(screens.idle()).plain).toEqual({ green: "", magenta: "" });
   });
 
   test("a message offers the next one while some remain", () => {
-    expect(labels("message", 1)).toEqual(["Mensagem seguinte", "Voltar"]);
-    expect(labels("message")).toEqual(["", "Voltar"]);
+    expect(labelsOn(screens.message(), { unread: 1 }).plain).toEqual({
+      green: "Mensagem seguinte",
+      magenta: "Voltar",
+    });
+    expect(labelsOn(screens.message()).plain).toEqual({ green: "", magenta: "Voltar" });
   });
 
   test("call labels are unchanged", () => {
-    expect(labels("incoming-call")).toEqual(["Atender", "Recusar"]);
-    expect(labels("in-call")).toEqual(["", "Desligar"]);
-    expect(labels("assistant")).toEqual(["", ""]);
+    expect(labelsOn(screens.ringing("João")).plain).toEqual({ green: "Atender", magenta: "Recusar" });
+    expect(labelsOn(screens.inCall("João")).plain).toEqual({ green: "", magenta: "Desligar" });
+    expect(labelsOn(screens.assistant()).plain).toEqual({ green: "", magenta: "" });
   });
 
   test("labels never exceed what the Dial accepts", () => {
-    const [green] = dialLabelsFor(
-      { mode: "faces", unread: 0, focusedName: "Maria da Conceição Albuquerque", voicePlaying: false },
-      pt,
-    );
+    const { green } = labelsOn(screens.faces(["Maria da Conceição Albuquerque"])).plain;
     expect([...green].length).toBe(24);
     expect(green.startsWith("Ligar Maria")).toBe(true);
   });
 
   test("every language fills the name in", () => {
-    for (const lang of ["en", "fr", "es", "pt-PT"]) {
-      const [green] = dialLabelsFor(
-        { mode: "faces", unread: 0, focusedName: "Rui", voicePlaying: false },
-        stringsFor(lang),
-      );
+    for (const lang of LANGS) {
+      const { green } = labelsOn(screens.faces(["Rui"]), {}, stringsFor(lang)).plain;
       expect(green).toContain("Rui");
       expect(green).not.toContain("{name}");
+    }
+  });
+});
+
+describe("rich labels, for a Dial that shows a title", () => {
+  test("faces put the focused name in the title, its place among the faces, and a short call", () => {
+    expect(labelsOn(screens.faces(["Rui", "Maria", "Ana"], 1)).rich).toEqual({
+      green: "Ligar",
+      magenta: "Voltar",
+      title: "Maria",
+      at: 2,
+      of: 3,
+      gi: "call",
+      mi: "back",
+    });
+  });
+
+  test("the short call is a plain verb in every language", () => {
+    const expected: Record<string, string> = { en: "Call", fr: "Appeler", es: "Llamar", "pt-PT": "Ligar" };
+    for (const [lang, verb] of Object.entries(expected)) {
+      const { green, title } = labelsOn(screens.faces(["Rui"]), {}, stringsFor(lang)).rich;
+      expect(green).toBe(verb);
+      expect(title).toBe("Rui");
+    }
+  });
+
+  test("faces without anyone focused only offer to go back", () => {
+    expect(labelsOn(screens.faces([])).rich).toEqual({ green: "", magenta: "Voltar", mi: "back" });
+  });
+
+  test("a ringing call and a call in progress name the caller", () => {
+    expect(labelsOn(screens.ringing("João")).rich).toEqual({
+      green: "Atender",
+      magenta: "Recusar",
+      title: "João",
+      gi: "call",
+      mi: "hangup",
+    });
+    expect(labelsOn(screens.inCall("João")).rich).toEqual({
+      green: "",
+      magenta: "Desligar",
+      title: "João",
+      mi: "hangup",
+    });
+  });
+
+  test("the unread walk has icons but no title", () => {
+    expect(labelsOn(screens.idle(), { unread: 2 }).rich).toEqual({
+      green: "Ver mensagem",
+      magenta: "",
+      gi: "message",
+    });
+    expect(labelsOn(screens.message(), { unread: 1 }).rich).toEqual({
+      green: "Mensagem seguinte",
+      magenta: "Voltar",
+      gi: "next",
+      mi: "back",
+    });
+    expect(labelsOn(screens.message()).rich).toEqual({ green: "", magenta: "Voltar", mi: "back" });
+  });
+
+  test("an empty label never carries an icon", () => {
+    for (const state of [screens.idle(), screens.assistant(), screens.degraded()]) {
+      expect(labelsOn(state).rich).toEqual({ green: "", magenta: "" });
+    }
+  });
+
+  test("the title is cut to what the Dial accepts", () => {
+    const { title } = labelsOn(screens.ringing("Maria da Conceição Albuquerque")).rich;
+    expect([...(title ?? "")].length).toBe(24);
+    expect(title?.startsWith("Maria da Conceição")).toBe(true);
+  });
+
+  test("every language gives the same title, position and icons", () => {
+    for (const lang of LANGS) {
+      const { rich } = labelsOn(screens.faces(["Rui", "Ana"], 1), { voicePlaying: true }, stringsFor(lang));
+      expect(rich).toMatchObject({ title: "Ana", at: 2, of: 2, gi: "call", mi: "stop" });
     }
   });
 });

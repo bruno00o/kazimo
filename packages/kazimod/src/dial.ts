@@ -1,8 +1,11 @@
 import { access, open } from "node:fs/promises";
 import {
   DIAL_BAUD_RATE,
+  type DialCapability,
   type DialCommand,
   type DialEvent,
+  type DialLabelSet,
+  dialLabelsCommand,
   encodeDialCommand,
   parseDialEvent,
 } from "@kazimo/shared";
@@ -25,19 +28,40 @@ export const takeDialLines = (pending: string, chunk: string): { lines: string[]
   return { lines: parts, pending: rest.length > DIAL_MAX_LINE_LENGTH ? "" : rest };
 };
 
-export interface DialLabels {
-  readonly green: string;
-  readonly magenta: string;
-}
+export type DialListening = { readonly s: "wait"; readonly ms: number } | { readonly s: "hear" | "off" };
 
-export const dialReplyTo = (event: DialEvent, labels: DialLabels): DialCommand | null =>
-  event.t === "hello" ? { t: "labels", green: labels.green, magenta: labels.magenta } : null;
+const NO_CAPS: ReadonlySet<DialCapability> = new Set();
+
+const BLANK_LABELS: DialLabelSet = { plain: { green: "", magenta: "" }, rich: { green: "", magenta: "" } };
+
+export const dialCapsAfter = (
+  event: DialEvent,
+  caps: ReadonlySet<DialCapability>,
+): ReadonlySet<DialCapability> => (event.t === "hello" ? new Set(event.caps ?? []) : caps);
+
+export const dialGreeting = (labels: DialLabelSet): DialCommand[] => [
+  { t: "ping" },
+  { t: "hello" },
+  dialLabelsCommand(labels, NO_CAPS),
+];
+
+export const dialReplyTo = (
+  event: DialEvent,
+  labels: DialLabelSet,
+  caps: ReadonlySet<DialCapability>,
+): DialCommand | null => (event.t === "hello" ? dialLabelsCommand(labels, caps) : null);
+
+export const dialListenCommand = (
+  listening: DialListening,
+  caps: ReadonlySet<DialCapability>,
+): DialCommand | null => (caps.has("listen") ? { t: "listen", ...listening } : null);
 
 const log = (message: string) => Effect.log(`dial: ${message}`);
 
 export interface DialApi {
   readonly connected: () => boolean;
-  readonly setLabels: (green: string, magenta: string) => void;
+  readonly setLabels: (labels: DialLabelSet) => void;
+  readonly listen: (listening: DialListening) => void;
   readonly onEvent: (listener: (event: DialEvent) => void) => () => void;
 }
 
@@ -48,14 +72,19 @@ export class Dial extends Context.Service<Dial, DialApi>()("kazimo/kazimod/Dial"
       const config = yield* daemonConfig;
 
       const listeners = new Set<(event: DialEvent) => void>();
-      let labels = { green: "", magenta: "" };
+      let labels = BLANK_LABELS;
+      let caps = NO_CAPS;
       let write: ((command: DialCommand) => void) | null = null;
 
       const api = Dial.of({
         connected: () => write !== null,
-        setLabels: (green, magenta) => {
-          labels = { green, magenta };
-          write?.({ t: "labels", green, magenta });
+        setLabels: (next) => {
+          labels = next;
+          write?.(dialLabelsCommand(labels, caps));
+        },
+        listen: (listening) => {
+          const command = dialListenCommand(listening, caps);
+          if (command) write?.(command);
         },
         onEvent: (listener) => {
           listeners.add(listener);
@@ -109,9 +138,9 @@ export class Dial extends Context.Service<Dial, DialApi>()("kazimo/kazimod/Dial"
         );
 
         lastFailure = null;
+        caps = NO_CAPS;
         yield* log(`connected on ${path}`);
-        write?.({ t: "ping" });
-        write?.({ t: "labels", green: labels.green, magenta: labels.magenta });
+        for (const command of dialGreeting(labels)) write?.(command);
 
         let pending = "";
         let idleReads = 0;
@@ -141,7 +170,8 @@ export class Dial extends Context.Service<Dial, DialApi>()("kazimo/kazimod/Dial"
               const event = parseDialEvent(line);
               if (event === null) continue;
               yield* log(JSON.stringify(event));
-              const reply = dialReplyTo(event, labels);
+              caps = dialCapsAfter(event, caps);
+              const reply = dialReplyTo(event, labels, caps);
               if (reply) write?.(reply);
               for (const listener of listeners) listener(event);
             }

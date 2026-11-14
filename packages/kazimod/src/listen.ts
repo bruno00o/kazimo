@@ -31,6 +31,9 @@ export interface ListenerCallbacks {
   onUtterance(frames: Uint8Array[], meta: UtteranceMeta): void;
   onScore?(score: number, rms: number): void;
   onRearm?(): void;
+  onWindowOpen?(waitMs: number): void;
+  onSpeech?(): void;
+  onWindowClose?(): void;
 }
 
 export interface Listener {
@@ -76,6 +79,7 @@ export function createListener(
     mode = "watching";
     consecutive = 0;
     refractory = REFRACTORY_FRAMES;
+    callbacks.onWindowClose?.();
     if (emit) callbacks.onUtterance(frames, { level, followup });
   };
 
@@ -88,6 +92,7 @@ export function createListener(
     speechSeen = false;
     maxSpeechRms = 0;
     vad.reset();
+    callbacks.onWindowOpen?.(followup ? followupAbortMs : NO_SPEECH_ABORT_MS - windowMs);
   };
 
   const openWindow = () => {
@@ -122,6 +127,7 @@ export function createListener(
     windowMs += FRAME_MS;
     waitedMs += FRAME_MS;
     const [, probs] = await Promise.all([detector.feed(samples), vad.feed(samples)]);
+    const speechBefore = speechSeen;
     let frameSpeech = false;
     for (const prob of probs) {
       if (prob >= VAD_SPEECH_PROB) {
@@ -133,6 +139,7 @@ export function createListener(
       }
     }
     if (frameSpeech) maxSpeechRms = Math.max(maxSpeechRms, frameRms(samples));
+    if (speechSeen && !speechBefore) callbacks.onSpeech?.();
     if (followup && !speechSeen) {
       while (window.length > PREROLL_FRAMES) window.shift();
       windowMs = window.length * FRAME_MS;
@@ -177,6 +184,7 @@ export function createListener(
     },
     forceStart() {
       enqueue(() => {
+        if (mode === "capturing") callbacks.onWindowClose?.();
         mode = "forced";
         window = [];
       });

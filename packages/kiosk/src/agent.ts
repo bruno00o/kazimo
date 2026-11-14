@@ -5,6 +5,7 @@ import type {
   Contact,
   DaemonToKiosk,
   DialEvent,
+  DialLabelSet,
   HistoryMessage,
   PhotosResult,
   Presence,
@@ -63,7 +64,7 @@ export interface AgentHandle {
   sendAnnounce: (announcement: Announcement) => void;
   sendHistory: (id: number, messages: HistoryMessage[]) => void;
   sendPhotosResult: (id: number, result: PhotosResult) => void;
-  sendDialLabels: (green: string, magenta: string) => void;
+  sendDialLabels: (labels: DialLabelSet) => void;
   setCallActive: (active: boolean) => void;
   stopVoice: () => boolean;
   sendFault: (reason: string) => void;
@@ -76,7 +77,7 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
   let lastActivity: ActivitySummary | null = null;
   let lastContacts: Contact[] | null = null;
   let lastRingDevices: RingDevices | null = null;
-  let lastDialLabels: { green: string; magenta: string } | null = null;
+  let lastDialLabels: DialLabelSet | null = null;
 
   const voice = createVoiceSession((message) => link.send(message), startSpeech, callbacks.onVoicePlaying);
 
@@ -106,7 +107,7 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
       if (lastActivity) link.send({ type: "activity", activity: lastActivity });
       if (lastContacts) link.send({ type: "contacts", contacts: lastContacts });
       if (lastRingDevices) link.send({ type: "ring-devices", devices: lastRingDevices });
-      if (lastDialLabels) link.send({ type: "dial-labels", ...lastDialLabels });
+      if (lastDialLabels) link.send({ type: "dial-labels", labels: lastDialLabels });
     } else if (message.type === "assistant") callbacks.onAssistant(message.tree);
     else if (message.type === "weather") callbacks.onWeather(message.weather);
     else if (message.type === "presence") callbacks.onPresence(message.presence);
@@ -168,9 +169,9 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
     sendPhotosResult(id, result) {
       link.send({ type: "photos-result", id, result });
     },
-    sendDialLabels(green, magenta) {
-      lastDialLabels = { green, magenta };
-      link.send({ type: "dial-labels", green, magenta });
+    sendDialLabels(labels) {
+      lastDialLabels = labels;
+      link.send({ type: "dial-labels", labels });
     },
     setCallActive(active) {
       voice.setCallActive(active);

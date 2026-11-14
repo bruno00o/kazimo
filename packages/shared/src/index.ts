@@ -16,11 +16,20 @@ export {
   DIAL_BAUD_RATE,
   DIAL_BUTTON_KINDS,
   DIAL_BUTTONS,
+  DIAL_CAPABILITIES,
+  DIAL_ICONS,
   DIAL_LABEL_MAX_LENGTH,
+  DIAL_LISTEN_STATES,
   type DialButton,
   type DialButtonKind,
+  type DialCapability,
   type DialCommand,
   type DialEvent,
+  type DialIcon,
+  type DialLabelSet,
+  type DialLabels,
+  type DialListenState,
+  dialLabelsCommand,
   encodeDialCommand,
   parseDialEvent,
 } from "./dial";
@@ -64,7 +73,7 @@ export {
 export { type Tokens, tokens } from "./tokens";
 
 import type { A2uiIcon, A2uiNode } from "./a2ui";
-import type { DialEvent } from "./dial";
+import type { DialEvent, DialLabelSet } from "./dial";
 
 export type KioskState =
   | { kind: "idle"; photo: PhotoRef | null; activity?: ActivitySummary }
@@ -179,7 +188,7 @@ export type KioskToDaemon =
   | { type: "ring-devices"; devices: RingDevices }
   | { type: "history"; id: number; messages: HistoryMessage[] }
   | { type: "photos-result"; id: number; result: PhotosResult }
-  | { type: "dial-labels"; green: string; magenta: string };
+  | { type: "dial-labels"; labels: DialLabelSet };
 
 export type KioskReply = Extract<KioskToDaemon, { type: "history" } | { type: "photos-result" }>;
 

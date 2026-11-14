@@ -1,6 +1,14 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
-import { type DialCommand, encodeDialCommand, parseDialEvent } from "./dial";
+import {
+  DIAL_CAPABILITIES,
+  type DialCapability,
+  type DialCommand,
+  type DialLabelSet,
+  dialLabelsCommand,
+  encodeDialCommand,
+  parseDialEvent,
+} from "./dial";
 
 describe("parseDialEvent", () => {
   test("reads every upstream message", () => {
@@ -33,6 +41,23 @@ describe("parseDialEvent", () => {
     expect(parseDialEvent('{"t":"screensaver"}')).toBeNull();
   });
 
+  test("a hello may announce what the firmware can show", () => {
+    expect(parseDialEvent('{"t":"hello","fw":"2.0.0","caps":["title","icons","listen","volume"]}')).toEqual({
+      t: "hello",
+      fw: "2.0.0",
+      caps: ["title", "icons", "listen", "volume"],
+    });
+  });
+
+  test("unknown capabilities are dropped and a malformed list counts as none", () => {
+    expect(parseDialEvent('{"t":"hello","fw":"3.0","caps":["title","hologram",7]}')).toEqual({
+      t: "hello",
+      fw: "3.0",
+      caps: ["title"],
+    });
+    expect(parseDialEvent('{"t":"hello","fw":"3.0","caps":"title"}')).toEqual({ t: "hello", fw: "3.0" });
+  });
+
   test("refuses upstream messages whose payload is off", () => {
     expect(parseDialEvent('{"t":"hello"}')).toBeNull();
     expect(parseDialEvent('{"t":"wheel","d":3}')).toBeNull();
@@ -58,5 +83,73 @@ describe("encodeDialCommand", () => {
   test("round trips through the parser for shared shapes", () => {
     const command: DialCommand = { t: "labels", green: "Ligar", magenta: "Cancelar" };
     expect(JSON.parse(encodeDialCommand(command))).toEqual(command);
+  });
+
+  test("frames the listening ring and the hello request", () => {
+    expect(encodeDialCommand({ t: "listen", s: "wait", ms: 8000 })).toBe(
+      '{"t":"listen","s":"wait","ms":8000}\n',
+    );
+    expect(encodeDialCommand({ t: "listen", s: "off" })).toBe('{"t":"listen","s":"off"}\n');
+    expect(encodeDialCommand({ t: "hello" })).toBe('{"t":"hello"}\n');
+  });
+});
+
+describe("dialLabelsCommand", () => {
+  const faces: DialLabelSet = {
+    plain: { green: "Ligar João", magenta: "Voltar" },
+    rich: { green: "Ligar", magenta: "Voltar", title: "João", at: 2, of: 5, gi: "call", mi: "back" },
+  };
+  const capable = (...caps: DialCapability[]) => new Set(caps);
+
+  test("a Dial that announced nothing gets exactly the old message", () => {
+    expect(dialLabelsCommand(faces, capable())).toEqual({
+      t: "labels",
+      green: "Ligar João",
+      magenta: "Voltar",
+    });
+  });
+
+  test("a Dial with every capability gets the title, the position and the icons", () => {
+    expect(dialLabelsCommand(faces, new Set(DIAL_CAPABILITIES))).toEqual({
+      t: "labels",
+      green: "Ligar",
+      magenta: "Voltar",
+      title: "João",
+      at: 2,
+      of: 5,
+      gi: "call",
+      mi: "back",
+    });
+  });
+
+  test("each capability unlocks only its own fields", () => {
+    expect(dialLabelsCommand(faces, capable("title"))).toEqual({
+      t: "labels",
+      green: "Ligar",
+      magenta: "Voltar",
+      title: "João",
+      at: 2,
+      of: 5,
+    });
+    expect(dialLabelsCommand(faces, capable("icons"))).toEqual({
+      t: "labels",
+      green: "Ligar João",
+      magenta: "Voltar",
+      gi: "call",
+      mi: "back",
+    });
+  });
+
+  test("a missing icon is left out rather than sent empty", () => {
+    const inCall: DialLabelSet = {
+      plain: { green: "", magenta: "Desligar" },
+      rich: { green: "", magenta: "Desligar", title: "João", mi: "hangup" },
+    };
+    expect(dialLabelsCommand(inCall, capable("icons"))).toEqual({
+      t: "labels",
+      green: "",
+      magenta: "Desligar",
+      mi: "hangup",
+    });
   });
 });

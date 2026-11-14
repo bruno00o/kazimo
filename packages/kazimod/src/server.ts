@@ -327,6 +327,15 @@ function start(
               onScore(score, rms) {
                 log(`wake score ${score.toFixed(2)} rms ${Math.round(rms)}`);
               },
+              onWindowOpen(waitMs) {
+                dial.listen({ s: "wait", ms: waitMs });
+              },
+              onSpeech() {
+                dial.listen({ s: "hear" });
+              },
+              onWindowClose() {
+                dial.listen({ s: "off" });
+              },
             },
             config.followupWindowMs,
           );
@@ -365,7 +374,7 @@ function start(
           const counted = entries.map(([userId, tokens]) => `${userId} (${tokens.length})`).join(", ");
           log(`ring devices: ${counted || "none"}`);
         } else if (msg.type === "dial-labels") {
-          dial.setLabels(msg.green, msg.magenta);
+          dial.setLabels(msg.labels);
         } else if (msg.type === "history" || msg.type === "photos-result") {
           bridge.resolveRequest(msg);
         } else if (msg.type === "announce") {

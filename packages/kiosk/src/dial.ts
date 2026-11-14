@@ -1,4 +1,11 @@
-import { DIAL_LABEL_MAX_LENGTH, type DialEvent, type KioskState } from "@kazimo/shared";
+import {
+  DIAL_LABEL_MAX_LENGTH,
+  type DialEvent,
+  type DialIcon,
+  type DialLabelSet,
+  type DialLabels,
+  type KioskState,
+} from "@kazimo/shared";
 import type { Strings } from "./i18n";
 
 export type DialIntent =
@@ -53,36 +60,89 @@ export const dialIntentFor = (event: DialEvent, context: DialContext): DialInten
 };
 
 export interface DialLabelContext {
-  mode: KioskState["kind"];
+  state: KioskState;
   unread: number;
-  focusedName: string | null;
   voicePlaying: boolean;
 }
 
+interface DialAction {
+  label: string;
+  icon: DialIcon;
+}
+
+interface DialScreen {
+  green: DialAction | null;
+  magenta: DialAction | null;
+  title: string | null;
+  position: { at: number; of: number } | null;
+}
+
+const BLANK: DialScreen = { green: null, magenta: null, title: null, position: null };
+
 const fitted = (label: string) => [...label].slice(0, DIAL_LABEL_MAX_LENGTH).join("");
 
-const labelsOf = (context: DialLabelContext, strings: Strings): [string, string] => {
-  switch (context.mode) {
+const screenOf = ({ state, unread }: DialLabelContext, strings: Strings, titled: boolean): DialScreen => {
+  const back: DialAction = { label: strings.dialBack, icon: "back" };
+  switch (state.kind) {
     case "incoming-call":
-      return [strings.dialAnswer, strings.dialDecline];
+      return {
+        ...BLANK,
+        green: { label: strings.dialAnswer, icon: "call" },
+        magenta: { label: strings.dialDecline, icon: "hangup" },
+        title: state.caller.displayName,
+      };
     case "in-call":
-      return ["", strings.dialHangUp];
-    case "faces":
-      return [
-        context.focusedName ? strings.dialCall.replace("{name}", context.focusedName) : "",
-        strings.dialBack,
-      ];
+      return {
+        ...BLANK,
+        magenta: { label: strings.dialHangUp, icon: "hangup" },
+        title: state.caller.displayName,
+      };
+    case "faces": {
+      const name = state.people[state.focused]?.displayName;
+      if (!name) return { ...BLANK, magenta: back };
+      return {
+        green: {
+          label: titled ? strings.dialCallShort : strings.dialCall.replace("{name}", name),
+          icon: "call",
+        },
+        magenta: back,
+        title: name,
+        position: { at: state.focused + 1, of: state.people.length },
+      };
+    }
     case "idle":
-      return [context.unread > 0 ? strings.dialShowMessage : "", ""];
+      return { ...BLANK, green: unread > 0 ? { label: strings.dialShowMessage, icon: "message" } : null };
     case "message":
-      return [context.unread > 0 ? strings.dialNextMessage : "", strings.dialBack];
+      return {
+        ...BLANK,
+        green: unread > 0 ? { label: strings.dialNextMessage, icon: "next" } : null,
+        magenta: back,
+      };
     default:
-      return ["", ""];
+      return BLANK;
   }
 };
 
-export const dialLabelsFor = (context: DialLabelContext, strings: Strings): [string, string] => {
-  const [green, magenta] = labelsOf(context, strings);
-  const stoppable = context.voicePlaying && !CALL_MODES.has(context.mode);
-  return [fitted(green), fitted(stoppable ? strings.dialStop : magenta)];
+const screenFor = (context: DialLabelContext, strings: Strings, titled: boolean): DialScreen => {
+  const screen = screenOf(context, strings, titled);
+  const stoppable = context.voicePlaying && !CALL_MODES.has(context.state.kind);
+  return stoppable ? { ...screen, magenta: { label: strings.dialStop, icon: "stop" } } : screen;
 };
+
+const plainLabels = ({ green, magenta }: DialScreen): DialLabels => ({
+  green: fitted(green?.label ?? ""),
+  magenta: fitted(magenta?.label ?? ""),
+});
+
+const richLabels = (screen: DialScreen): DialLabels => ({
+  ...plainLabels(screen),
+  ...(screen.title ? { title: fitted(screen.title) } : {}),
+  ...screen.position,
+  ...(screen.green ? { gi: screen.green.icon } : {}),
+  ...(screen.magenta ? { mi: screen.magenta.icon } : {}),
+});
+
+export const dialLabelsFor = (context: DialLabelContext, strings: Strings): DialLabelSet => ({
+  plain: plainLabels(screenFor(context, strings, false)),
+  rich: richLabels(screenFor(context, strings, true)),
+});

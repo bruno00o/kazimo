@@ -368,3 +368,104 @@ describe("createListener", () => {
     expect(wakes.length).toBe(0);
   });
 });
+
+describe("capture window events", () => {
+  const POST_WAKE_WAIT_MS = 4000;
+  const PREROLL_MS = 4 * 80;
+
+  function watchWindow(script: Script, followupAbortMs?: number) {
+    const events: string[] = [];
+    const listener = createListener(
+      stubModels(script),
+      0.5,
+      {
+        onWake: () => {},
+        onUtterance: () => events.push("utterance"),
+        onWindowOpen: (waitMs) => events.push(`wait ${waitMs}`),
+        onSpeech: () => events.push("hear"),
+        onWindowClose: () => events.push("off"),
+      },
+      followupAbortMs,
+    );
+    const feed = async (count: number) => {
+      for (let i = 0; i < count; i++) {
+        listener.push(frame(50));
+        await flush();
+      }
+    };
+    return { events, listener, feed };
+  }
+
+  test("a wake word opens a window for what is left of the post-wake wait, then speech and the close follow", async () => {
+    const { events, feed } = watchWindow({
+      scores: [0, 0, 0, 0, 0, 0.9, 0.9],
+      speechFrames: new Set([0, 1, 2]),
+    });
+    await feed(40);
+    expect(events).toEqual([`wait ${POST_WAKE_WAIT_MS - PREROLL_MS}`, "hear", "off", "utterance"]);
+  });
+
+  test("speech over many frames is heard once", async () => {
+    const { events, feed } = watchWindow({
+      scores: [0, 0.9, 0.9],
+      speechFrames: new Set([0, 1, 2, 3, 4, 5, 6]),
+    });
+    await feed(40);
+    expect(events.filter((event) => event === "hear")).toEqual(["hear"]);
+  });
+
+  test("a window nobody speaks into closes without being heard", async () => {
+    const { events, feed } = watchWindow({ scores: [0, 0.9, 0.9], speechFrames: new Set() });
+    await feed(80);
+    expect(events).toEqual([`wait ${POST_WAKE_WAIT_MS - 3 * 80}`, "off"]);
+  });
+
+  test("a follow-up waits for its configured length", async () => {
+    const { events, listener, feed } = watchWindow(
+      { scores: Array(40).fill(0), speechFrames: new Set() },
+      1600,
+    );
+    listener.openFollowup();
+    await feed(30);
+    expect(events).toEqual(["wait 1600", "off"]);
+  });
+
+  test("a rearmed window waits the whole post-wake delay", async () => {
+    const { events, listener } = watchWindow({ scores: [], speechFrames: new Set() });
+    listener.rearm();
+    await flush();
+    expect(events).toEqual([`wait ${POST_WAKE_WAIT_MS}`]);
+  });
+
+  test("a cancelled window closes", async () => {
+    const { events, listener, feed } = watchWindow({ scores: Array(10).fill(0), speechFrames: new Set() });
+    listener.openFollowup();
+    await feed(2);
+    listener.cancelCapture();
+    await flush();
+    expect(events).toEqual(["wait 8000", "off"]);
+  });
+
+  test("a voice starting while speech is heard closes the window", async () => {
+    const { events, listener, feed } = watchWindow({
+      scores: Array(10).fill(0),
+      speechFrames: new Set([0, 1]),
+    });
+    listener.openFollowup();
+    await feed(2);
+    listener.setSuppressed(true);
+    await flush();
+    expect(events).toEqual(["wait 8000", "hear", "off"]);
+  });
+
+  test("push to talk closes an open window and opens none of its own", async () => {
+    const { events, listener, feed } = watchWindow({ scores: Array(10).fill(0), speechFrames: new Set() });
+    listener.openFollowup();
+    await feed(1);
+    listener.forceStart();
+    await feed(2);
+    listener.forceEnd();
+    await flush();
+    expect(events).toEqual(["wait 8000", "off", "utterance"]);
+  });
+});
