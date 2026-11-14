@@ -465,7 +465,7 @@ export class KioskServer extends Context.Service<
           try: () => start(config, bridge, wakeModels, kioskBridge, dial, presence, captures),
           catch: (cause) => new ServerStartError({ cause }),
         }),
-        (running) => Effect.promise(() => running.stop()),
+        (running) => Effect.promise(() => running.stop(true)),
       );
 
       yield* Effect.log(`serving kiosk on http://localhost:${server.port}`);
