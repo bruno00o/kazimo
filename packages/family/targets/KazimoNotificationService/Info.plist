@@ -14,5 +14,9 @@
       <key>NSExtensionPointIdentifier</key>
       <string>com.apple.usernotifications.service</string>
     </dict>
+    <key>UIRequiredDeviceCapabilities</key>
+    <array>
+      <string>arm64</string>
+    </array>
   </dict>
 </plist>
