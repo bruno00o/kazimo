@@ -1,9 +1,6 @@
-import { tokens } from "@kazimo/shared";
 import type { ClientLike, SyncServiceLike } from "@unomed/react-native-matrix-sdk";
 import { useRouter } from "expo-router";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
-import Login from "../app/login";
+import { createContext, type ReactNode, use, useCallback, useEffect, useRef, useState } from "react";
 import {
   clearSession,
   isExpiringSoon,
@@ -29,6 +26,7 @@ import { UnauthorizedError } from "./http";
 import { appStrings } from "./i18n";
 import { type MatrixHandle, startMatrix } from "./matrix";
 import {
+  notificationPermissionUndecided,
   notifyMissedCall,
   requestNotificationPermission,
   setupNotifications,
@@ -39,6 +37,9 @@ import { pendingRingCalls } from "./pending-calls";
 import { forgetMessagePusher, registerMessagePusher } from "./pusher";
 import { publishVoipToken, startVoipRings } from "./pushkit";
 import { SecurityGate } from "./SecurityGate";
+import { SignIn } from "./SignIn";
+import { ConnectionErrorView, LaunchView } from "./screens/launch";
+import { NotificationsPrimerView } from "./screens/notifications-primer";
 import { endSession, type Identity, setDeviceName, whoami } from "./session";
 
 const t = appStrings();
@@ -60,7 +61,7 @@ type Session = {
 const SessionContext = createContext<Session | null>(null);
 
 export const useSession = (): Session => {
-  const value = useContext(SessionContext);
+  const value = use(SessionContext);
   if (!value) throw new Error("session not ready");
   return value;
 };
@@ -80,7 +81,7 @@ type Phase =
   | { kind: "signedOut" }
   | { kind: "connecting"; credentials: Credentials }
   | { kind: "ready"; connected: Connected; security: Security }
-  | { kind: "error"; message: string };
+  | { kind: "error"; credentials: Credentials };
 
 const DEVICE_DISPLAY_NAME = "Kazimo";
 
@@ -147,13 +148,23 @@ const connect = async (credentials: Credentials, onAuthError: () => void): Promi
   });
 };
 
-export function SessionProvider({ children }: { children: ReactNode }) {
+type Primer = "checking" | "ask" | "settled";
+
+export function SessionProvider({
+  children,
+  frameName,
+}: {
+  children: ReactNode;
+  frameName?: (client: ClientLike) => Promise<string | null>;
+}) {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [center, setCenter] = useState<CallCenter | null>(null);
   const [securityDismissed, setSecurityDismissed] = useState(false);
   const [tappedRoomId, setTappedRoomId] = useState<string | null>(null);
   const [answeredRoomId, setAnsweredRoomId] = useState<string | null>(null);
+  const [primer, setPrimer] = useState<Primer>("checking");
+  const [primerName, setPrimerName] = useState<string | null>(null);
   const dismissers = useRef(new Map<string, () => void>());
   const activeHandle = useRef<MatrixHandle | null>(null);
 
@@ -173,6 +184,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     void clearNseCredentials().catch(() => undefined);
     forgetMessagePusher();
     setSecurityDismissed(false);
+    setPrimer("checking");
     setPhase({ kind: "signedOut" });
   }, []);
 
@@ -242,7 +254,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           setPhase({ kind: "signedOut" });
           return;
         }
-        setPhase({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+        console.log("[session] connection failed", error instanceof Error ? error.message : String(error));
+        setPhase({ kind: "error", credentials });
       }
     })();
     return () => {
@@ -265,6 +278,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await clearNseCredentials().catch(() => undefined);
     forgetMessagePusher();
     setSecurityDismissed(false);
+    setPrimer("checking");
     setPhase({ kind: "signedOut" });
   }, [handle]);
 
@@ -276,9 +290,35 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [client, deviceId]);
 
   useEffect(() => {
-    if (!routable) return;
-    void requestNotificationPermission().catch(() => undefined);
-  }, [routable]);
+    if (!routable || primer !== "checking") return;
+    let cancelled = false;
+    void notificationPermissionUndecided()
+      .catch(() => false)
+      .then((undecided) => {
+        if (!cancelled) setPrimer(undecided ? "ask" : "settled");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [routable, primer]);
+
+  useEffect(() => {
+    if (primer !== "ask" || !client || !frameName) return;
+    let cancelled = false;
+    void frameName(client)
+      .catch(() => null)
+      .then((name) => {
+        if (!cancelled) setPrimerName(name);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [primer, client, frameName]);
+
+  const answerPrimer = useCallback((allow: boolean) => {
+    setPrimer("settled");
+    if (allow) void requestNotificationPermission().catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (!routable || !client || !homeserver) return;
@@ -331,23 +371,41 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [client]);
 
-  if (phase.kind === "loading" || phase.kind === "connecting") return <Status label={t.syncing} spinner />;
+  if (phase.kind === "loading" || phase.kind === "connecting") return <LaunchView />;
   if (phase.kind === "signedOut") {
     return (
-      <Login
+      <SignIn
         onSignedIn={(session) => setPhase({ kind: "connecting", credentials: { kind: "stored", session } })}
       />
     );
   }
-  if (phase.kind === "error") return <Status label={phase.message} tone="error" />;
+  if (phase.kind === "error") {
+    const retry = phase.credentials;
+    return (
+      <ConnectionErrorView
+        onRetry={() => setPhase({ kind: "connecting", credentials: retry })}
+        onSignOut={abandonSession}
+      />
+    );
+  }
   if (phase.security.state !== "ready" && !securityDismissed) {
     return (
       <SecurityGate client={phase.connected.handle.client} prompt={phase.security} onDone={finishSecurity} />
     );
   }
+  if (primer === "checking") return <LaunchView />;
+  if (primer === "ask") {
+    return (
+      <NotificationsPrimerView
+        frameName={primerName}
+        onContinue={() => answerPrimer(true)}
+        onLater={() => answerPrimer(false)}
+      />
+    );
+  }
 
   return (
-    <SessionContext.Provider
+    <SessionContext
       value={{
         client: phase.connected.handle.client,
         sync: phase.connected.handle.sync,
@@ -359,34 +417,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
-    </SessionContext.Provider>
+    </SessionContext>
   );
 }
-
-function Status({ label, spinner, tone }: { label: string; spinner?: boolean; tone?: "error" }) {
-  return (
-    <View style={styles.center}>
-      {spinner && <ActivityIndicator color={tokens.color.blue} />}
-      <Text style={[styles.statusText, tone === "error" && styles.errorText]}>{label}</Text>
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  center: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-    padding: 24,
-    backgroundColor: tokens.theme.light.ground,
-  },
-  statusText: {
-    fontSize: 18,
-    color: tokens.theme.light.ink,
-    textAlign: "center",
-  },
-  errorText: {
-    color: tokens.color.danger,
-  },
-});

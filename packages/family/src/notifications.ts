@@ -50,6 +50,13 @@ export const setupNotifications = (): void => {
     .catch((error) => console.log("[notify] setup failed", error));
 };
 
+export const notificationPermissionUndecided = async (): Promise<boolean> => {
+  const module = await notifications();
+  if (!module) return false;
+  const current = await module.getPermissionsAsync().catch(() => null);
+  return current !== null && !current.granted && current.canAskAgain;
+};
+
 export const requestNotificationPermission = async (): Promise<boolean> => {
   const module = await notifications();
   if (!module) return false;

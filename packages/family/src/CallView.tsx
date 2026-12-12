@@ -1,4 +1,3 @@
-import { tokens } from "@kazimo/shared";
 import type { TrackReference } from "@livekit/components-react";
 import {
   useConnectionState,
@@ -13,30 +12,29 @@ import { AudioSession, LiveKitRoom, VideoTrack } from "@livekit/react-native";
 import type { ClientLike } from "@unomed/react-native-matrix-sdk";
 import { ConnectionState, type Participant, Room, Track } from "livekit-client";
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { Platform, StyleSheet } from "react-native";
 import { joinRtc, leaveRtc, leaveWhenJoinSettles, rtcFocusUrl, type SfuToken, sfuToken } from "./call";
 import { CALL_AUDIO_SESSION } from "./call-audio";
 import { createMediaEncryption, type MediaEncryption } from "./call-e2ee";
 import { startCallKeys } from "./call-key-channel";
 import type { CallKeyChannel } from "./call-keys";
-import { GRID_GAP, gridFor, visibleRemoteCount } from "./callLayout";
-import { Icon, type IconName } from "./Icon";
-import type { Strings } from "./i18n";
+import { visibleRemoteCount } from "./callLayout";
+import { appStrings } from "./i18n";
+import {
+  type CallControls,
+  type CallLook,
+  CallRingingView,
+  CallStageView,
+  type CallTile,
+} from "./screens/call";
+
+const t = appStrings();
 
 type Load = { kind: "loading" } | { kind: "ready"; token: SfuToken } | { kind: "error"; message: string };
 
 type VideoInputDevice = MediaDeviceInfo & { facing?: string };
 
-const CONTROL_ICON_SIZE = 26;
-const HANG_UP_ICON_SIZE = 28;
+const NO_ANSWER_AFTER_MS = 60_000;
 const FRONT_FACING = "front";
 const IOS_SPEAKER_OUTPUT = "force_speaker";
 const IOS_ROUTED_OUTPUT = "default";
@@ -46,13 +44,13 @@ const ROUTED_CATEGORY_OPTIONS = SPEAKER_CATEGORY_OPTIONS.filter(
   (option) => option !== SPEAKER_CATEGORY_OPTION,
 );
 
-const stateLabel = (strings: Strings): Record<ConnectionState, string> => ({
-  [ConnectionState.Disconnected]: strings.stateDisconnected,
-  [ConnectionState.Connecting]: strings.stateConnecting,
-  [ConnectionState.Connected]: strings.stateConnected,
-  [ConnectionState.Reconnecting]: strings.stateReconnecting,
-  [ConnectionState.SignalReconnecting]: strings.stateReconnecting,
-});
+const stateLabel: Record<ConnectionState, string | null> = {
+  [ConnectionState.Disconnected]: t.stateDisconnected,
+  [ConnectionState.Connecting]: t.stateConnecting,
+  [ConnectionState.Connected]: null,
+  [ConnectionState.Reconnecting]: t.stateReconnecting,
+  [ConnectionState.SignalReconnecting]: t.stateReconnecting,
+};
 
 const appleAudioConfiguration = (speakerOn: boolean): AppleAudioConfiguration => ({
   ...CALL_AUDIO_SESSION,
@@ -92,22 +90,34 @@ const nextVideoDevice = (
 
 const participantName = (participant: Participant): string => participant.name || participant.identity;
 
+const userIdOfIdentity = (identity: string): string => {
+  const deviceSeparator = identity.lastIndexOf(":");
+  const serverSeparator = identity.indexOf(":");
+  return deviceSeparator > serverSeparator ? identity.slice(0, deviceSeparator) : identity;
+};
+
+type CallIdentity = {
+  title: string;
+  look: CallLook;
+  video: boolean;
+  outgoing: boolean;
+  lookOf: (userId: string) => CallLook;
+};
+
 export function CallView({
   client,
   homeserver,
   roomId,
-  title,
-  strings,
-  initialVideo,
+  identity,
   onLeave,
+  onNoAnswer,
 }: {
   client: ClientLike;
   homeserver: string;
   roomId: string;
-  title: string;
-  strings: Strings;
-  initialVideo: boolean;
+  identity: CallIdentity;
   onLeave: () => void;
+  onNoAnswer: () => void;
 }) {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const joined = useRef<Promise<void> | null>(null);
@@ -115,6 +125,7 @@ export function CallView({
   clientRef.current = client;
   const channelRef = useRef<CallKeyChannel | null>(null);
   const [encryption] = useState<MediaEncryption>(createMediaEncryption);
+  const initialVideo = identity.video;
 
   useEffect(() => {
     void startCallAudio(initialVideo).catch(() => {});
@@ -164,27 +175,18 @@ export function CallView({
     };
   }, [homeserver, roomId]);
 
-  if (load.kind === "loading") {
+  if (load.kind !== "ready") {
     return (
-      <View style={styles.center}>
-        <Text style={styles.centerName}>{title}</Text>
-        <ActivityIndicator color={tokens.color.blueSoft} />
-        <Text style={styles.centerNote}>{strings.preparingCall}</Text>
-        <View style={styles.controlBar}>
-          <HangUp label={strings.hangUp} onLeave={onLeave} />
-        </View>
-      </View>
-    );
-  }
-
-  if (load.kind === "error") {
-    return (
-      <View style={styles.center}>
-        <Text style={styles.error}>{load.message}</Text>
-        <View style={styles.controlBar}>
-          <HangUp label={strings.hangUp} onLeave={onLeave} />
-        </View>
-      </View>
+      <CallRingingView
+        name={identity.title}
+        look={identity.look}
+        video={initialVideo}
+        status={load.kind === "loading" ? t.calling : t.callFailed}
+        since={null}
+        selfView={null}
+        controls={null}
+        onHangUp={onLeave}
+      />
     );
   }
 
@@ -198,34 +200,33 @@ export function CallView({
       options={encryption.roomOptions}
     >
       <Stage
-        title={title}
-        strings={strings}
-        initialVideo={initialVideo}
+        identity={identity}
         encryption={encryption}
         channelRef={channelRef}
         onLeave={onLeave}
+        onNoAnswer={onNoAnswer}
       />
     </LiveKitRoom>
   );
 }
 
 function Stage({
-  title,
-  strings,
-  initialVideo,
+  identity,
   encryption,
   channelRef,
   onLeave,
+  onNoAnswer,
 }: {
-  title: string;
-  strings: Strings;
-  initialVideo: boolean;
+  identity: CallIdentity;
   encryption: MediaEncryption;
   channelRef: RefObject<CallKeyChannel | null>;
   onLeave: () => void;
+  onNoAnswer: () => void;
 }) {
   const state = useConnectionState();
   const room = useRoomContext();
+  const [startedAt] = useState(() => Date.now());
+  const [answeredAt, setAnsweredAt] = useState<number | null>(null);
 
   useEffect(() => {
     if (state !== ConnectionState.Connected) return;
@@ -235,30 +236,27 @@ function Stage({
   const tracks = useTracks([Track.Source.Camera], { onlySubscribed: false });
   const participants = useParticipants();
   const speaking = useSpeakingParticipants();
-  const { width, height } = useWindowDimensions();
-  const remote = tracks.find((track) => !track.participant.isLocal && !track.publication.isMuted);
   const local = tracks.find((track) => track.participant.isLocal);
-  const connected = state === ConnectionState.Connected;
 
   const remotes = useMemo(() => participants.filter((participant) => !participant.isLocal), [participants]);
-  const sawRemote = useRef(false);
   const endedAlone = useRef(false);
   useEffect(() => {
     if (state !== ConnectionState.Connected) return;
     if (remotes.length > 0) {
-      sawRemote.current = true;
+      setAnsweredAt((current) => current ?? Date.now());
       return;
     }
-    if (!sawRemote.current || endedAlone.current) return;
+    if (answeredAt === null || endedAlone.current) return;
     endedAlone.current = true;
     onLeave();
-  }, [state, remotes.length, onLeave]);
-  const grouped = remotes.length > 1;
-  const tiles = useMemo(() => {
-    if (!grouped) return [];
-    return [...remotes.slice(0, visibleRemoteCount(remotes.length)), localParticipant];
-  }, [grouped, remotes, localParticipant]);
-  const grid = gridFor(tiles.length, width, height);
+  }, [state, remotes.length, answeredAt, onLeave]);
+
+  useEffect(() => {
+    if (!identity.outgoing || answeredAt !== null) return;
+    const timer = setTimeout(onNoAnswer, Math.max(0, startedAt + NO_ANSWER_AFTER_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [identity.outgoing, answeredAt, startedAt, onNoAnswer]);
+
   const speakingIdentities = useMemo(
     () => new Set(speaking.map((participant) => participant.identity)),
     [speaking],
@@ -271,7 +269,7 @@ function Stage({
     [tracks],
   );
 
-  const [speakerOn, setSpeakerOn] = useState(initialVideo);
+  const [speakerOn, setSpeakerOn] = useState(identity.video);
   const [videoDevices, setVideoDevices] = useState<VideoInputDevice[]>([]);
   const [selectedVideoDeviceId, setSelectedVideoDeviceId] = useState<string | undefined>(undefined);
   const switchingCamera = useRef(false);
@@ -317,305 +315,73 @@ function Stage({
     void applyAudioRoute(next).catch(() => {});
   }, [speakerOn]);
 
+  const controls: CallControls = {
+    micOn: isMicrophoneEnabled,
+    cameraOn: isCameraEnabled,
+    speakerOn,
+    canFlip: isCameraEnabled && videoDevices.length > 1,
+    onMic: toggleMicrophone,
+    onCamera: toggleCamera,
+    onFlip: flipCamera,
+    onSpeaker: toggleSpeaker,
+  };
+
+  const tileOf = (participant: Participant): CallTile => {
+    const track = cameraTrack(participant);
+    return {
+      id: participant.identity,
+      name: participant.isLocal ? t.you : participantName(participant),
+      look: identity.lookOf(userIdOfIdentity(participant.identity)),
+      video: track ? (
+        <VideoTrack trackRef={track} objectFit="cover" mirror={participant.isLocal} style={styles.video} />
+      ) : null,
+      speaking: speakingIdentities.has(participant.identity),
+      micOn: participant.isMicrophoneEnabled,
+    };
+  };
+
+  const selfView =
+    isCameraEnabled && local ? (
+      <VideoTrack trackRef={local} objectFit="cover" mirror zOrder={1} style={styles.video} />
+    ) : null;
+
+  if (answeredAt === null) {
+    return (
+      <CallRingingView
+        name={identity.title}
+        look={identity.look}
+        video={identity.video}
+        status={stateLabel[state] ?? t.ringing}
+        since={startedAt}
+        selfView={selfView}
+        controls={controls}
+        onHangUp={onLeave}
+      />
+    );
+  }
+
+  const grouped = remotes.length > 1;
+  const group = grouped
+    ? [...remotes.slice(0, visibleRemoteCount(remotes.length)), localParticipant].map(tileOf)
+    : null;
+
   return (
-    <View style={styles.stage}>
-      {grouped ? (
-        <View style={styles.grid}>
-          {tiles.map((participant) => (
-            <Tile
-              key={participant.identity}
-              name={participantName(participant)}
-              trackRef={cameraTrack(participant)}
-              mirror={participant.isLocal}
-              speaking={speakingIdentities.has(participant.identity)}
-              width={grid.tileWidth}
-              height={grid.tileHeight}
-            />
-          ))}
-        </View>
-      ) : remote ? (
-        <VideoTrack trackRef={remote} objectFit="cover" style={styles.remote} />
-      ) : (
-        <View style={styles.waiting}>
-          <Text style={styles.waitingState}>{strings.waitingVideo}</Text>
-        </View>
-      )}
-
-      <View pointerEvents="none" style={styles.topBar}>
-        <Text style={styles.name}>{title}</Text>
-        {!connected && <Text style={styles.stateText}>{stateLabel(strings)[state]}</Text>}
-      </View>
-
-      {!grouped && isCameraEnabled && local && (
-        <View style={styles.self}>
-          <VideoTrack trackRef={local} objectFit="cover" mirror zOrder={1} style={styles.selfVideo} />
-        </View>
-      )}
-
-      <View style={styles.controlBar}>
-        <Control
-          label={isMicrophoneEnabled ? strings.micOff : strings.micOn}
-          name={isMicrophoneEnabled ? "mic" : "micOff"}
-          filled={!isMicrophoneEnabled}
-          onPress={toggleMicrophone}
-        />
-        <Control
-          label={isCameraEnabled ? strings.cameraOff : strings.cameraOn}
-          name={isCameraEnabled ? "camera" : "cameraOff"}
-          filled={!isCameraEnabled}
-          onPress={toggleCamera}
-        />
-        {isCameraEnabled && videoDevices.length > 1 && (
-          <Control label={strings.flipCamera} name="flipCamera" filled={false} onPress={flipCamera} />
-        )}
-        {Platform.OS === "ios" && (
-          <Control label={strings.speaker} name="speaker" filled={speakerOn} onPress={toggleSpeaker} />
-        )}
-        <HangUp label={strings.hangUp} onLeave={onLeave} />
-      </View>
-    </View>
+    <CallStageView
+      title={identity.title}
+      look={identity.look}
+      since={answeredAt}
+      status={stateLabel[state]}
+      remote={remotes.slice(0, 1).map(tileOf)}
+      group={group}
+      selfView={selfView}
+      controls={controls}
+      onHangUp={onLeave}
+    />
   );
 }
-
-function Tile({
-  name,
-  trackRef,
-  mirror,
-  speaking,
-  width,
-  height,
-}: {
-  name: string;
-  trackRef: TrackReference | undefined;
-  mirror: boolean;
-  speaking: boolean;
-  width: number;
-  height: number;
-}) {
-  return (
-    <View style={[styles.tile, { width, height }, speaking && styles.tileSpeaking]}>
-      {trackRef ? (
-        <>
-          <VideoTrack trackRef={trackRef} objectFit="cover" mirror={mirror} style={styles.tileVideo} />
-          <View style={styles.tileLabel}>
-            <Text numberOfLines={1} style={styles.tileLabelText}>
-              {name}
-            </Text>
-          </View>
-        </>
-      ) : (
-        <View style={styles.tileQuiet}>
-          <Text numberOfLines={2} style={styles.tileQuietName}>
-            {name}
-          </Text>
-        </View>
-      )}
-    </View>
-  );
-}
-
-function Control({
-  label,
-  name,
-  filled,
-  onPress,
-}: {
-  label: string;
-  name: IconName;
-  filled: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      style={[styles.control, filled ? styles.controlFilled : styles.controlTranslucent]}
-      onPress={onPress}
-    >
-      <Icon name={name} color={filled ? tokens.theme.dark.ground : "#ffffff"} size={CONTROL_ICON_SIZE} />
-    </Pressable>
-  );
-}
-
-function HangUp({ label, onLeave }: { label: string; onLeave: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} style={styles.hangUp} onPress={onLeave}>
-      <Icon name="hangUp" color="#ffffff" size={HANG_UP_ICON_SIZE} />
-    </Pressable>
-  );
-}
-
-const shadow = {
-  textShadowColor: "rgba(0, 0, 0, 0.5)",
-  textShadowOffset: { width: 0, height: 1 },
-  textShadowRadius: 6,
-} as const;
 
 const styles = StyleSheet.create({
-  center: {
+  video: {
     flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 14,
-    backgroundColor: tokens.theme.dark.ground,
-  },
-  centerName: {
-    fontSize: 30,
-    fontWeight: "600",
-    color: tokens.theme.dark.ink,
-  },
-  centerNote: {
-    fontSize: 16,
-    color: tokens.theme.dark.inkSoft,
-  },
-  error: {
-    fontSize: 16,
-    color: tokens.color.dangerSoft,
-    textAlign: "center",
-    paddingHorizontal: 24,
-  },
-  stage: {
-    flex: 1,
-    backgroundColor: tokens.theme.dark.ground,
-  },
-  remote: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  grid: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignContent: "center",
-    justifyContent: "center",
-    gap: GRID_GAP,
-    padding: GRID_GAP,
-  },
-  tile: {
-    borderRadius: 20,
-    overflow: "hidden",
-    backgroundColor: "#000000",
-    borderWidth: 2,
-    borderColor: "transparent",
-  },
-  tileSpeaking: {
-    borderColor: tokens.color.blue,
-  },
-  tileVideo: {
-    flex: 1,
-  },
-  tileLabel: {
-    position: "absolute",
-    bottom: 8,
-    left: 8,
-    maxWidth: "80%",
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    backgroundColor: "rgba(0, 0, 0, 0.55)",
-  },
-  tileLabelText: {
-    fontSize: 13,
-    fontWeight: "500",
-    color: "#ffffff",
-  },
-  tileQuiet: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 10,
-    backgroundColor: tokens.theme.dark.ground,
-  },
-  tileQuietName: {
-    fontSize: 18,
-    fontWeight: "600",
-    textAlign: "center",
-    color: tokens.theme.dark.ink,
-  },
-  waiting: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  waitingState: {
-    fontSize: 16,
-    color: tokens.theme.dark.inkFaint,
-  },
-  topBar: {
-    position: "absolute",
-    top: 64,
-    left: 0,
-    right: 0,
-    alignItems: "center",
-    gap: 2,
-  },
-  name: {
-    fontSize: 24,
-    fontWeight: "600",
-    color: "#ffffff",
-    ...shadow,
-  },
-  stateText: {
-    fontSize: 15,
-    color: "rgba(255, 255, 255, 0.85)",
-    ...shadow,
-  },
-  self: {
-    position: "absolute",
-    bottom: 140,
-    right: 20,
-    width: 108,
-    height: 150,
-    borderRadius: 20,
-    overflow: "hidden",
-    backgroundColor: "#000000",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: tokens.theme.dark.inkFaint,
-  },
-  selfVideo: {
-    flex: 1,
-  },
-  controlBar: {
-    position: "absolute",
-    bottom: 48,
-    left: 0,
-    right: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-    paddingHorizontal: 16,
-  },
-  control: {
-    width: 56,
-    height: 56,
-    borderRadius: 999,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  controlTranslucent: {
-    backgroundColor: "rgba(255, 255, 255, 0.2)",
-  },
-  controlFilled: {
-    backgroundColor: "#ffffff",
-  },
-  hangUp: {
-    width: 64,
-    height: 64,
-    borderRadius: 999,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: tokens.color.danger,
   },
 });

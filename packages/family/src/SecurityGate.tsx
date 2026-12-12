@@ -1,23 +1,12 @@
-import { tokens } from "@kazimo/shared";
 import type { ClientLike } from "@unomed/react-native-matrix-sdk";
 import { useCallback, useState } from "react";
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Alert, Share } from "react-native";
 import { recoveryKeyRows, type SecurityPrompt, submitRecoveryKey } from "./e2ee";
 import { appStrings } from "./i18n";
+import { canUsePasteboard, copySecret, pasteText } from "./pasteboard";
+import { EnterKeyView, ShowKeyView } from "./screens/recovery-key";
 
 const t = appStrings();
-
-const WHITE = "#ffffff";
 
 type SecurityGateProps = {
   client: ClientLike;
@@ -26,63 +15,59 @@ type SecurityGateProps = {
 };
 
 export function SecurityGate({ client, prompt, onDone }: SecurityGateProps) {
-  const insets = useSafeAreaInsets();
-  const padding = { paddingTop: insets.top + 48, paddingBottom: insets.bottom + 24 };
   return prompt.state === "showKey" ? (
-    <ShowKey recoveryKey={prompt.recoveryKey} padding={padding} onDone={onDone} />
+    <ShowKey recoveryKey={prompt.recoveryKey} onDone={onDone} />
   ) : (
-    <EnterKey client={client} padding={padding} onDone={onDone} />
+    <EnterKey client={client} onDone={onDone} />
   );
 }
 
-type Padding = { paddingTop: number; paddingBottom: number };
+function ShowKey({ recoveryKey, onDone }: { recoveryKey: string; onDone: (completed: boolean) => void }) {
+  const [copied, setCopied] = useState(false);
+  const [kept, setKept] = useState(false);
 
-function ShowKey({
-  recoveryKey,
-  padding,
-  onDone,
-}: {
-  recoveryKey: string;
-  padding: Padding;
-  onDone: (completed: boolean) => void;
-}) {
+  const copy = useCallback(() => {
+    void copySecret(recoveryKey)
+      .then(setCopied)
+      .catch(() => setCopied(false));
+  }, [recoveryKey]);
+
+  const save = useCallback(() => {
+    void Share.share({ message: recoveryKey, title: t.keyTitle }).catch(() => undefined);
+  }, [recoveryKey]);
+
   return (
-    <View style={[styles.screen, padding]}>
-      <View style={styles.hero}>
-        <Text style={styles.title}>{t.securityTitle}</Text>
-        <Text style={styles.body}>{t.securityBody}</Text>
-      </View>
-      <View style={styles.form}>
-        <View style={styles.keyCard}>
-          {recoveryKeyRows(recoveryKey).map((row) => (
-            <Text key={row} style={styles.keyRow} selectable>
-              {row}
-            </Text>
-          ))}
-        </View>
-        <Text style={styles.hint}>{t.securityKeyHint}</Text>
-        <Pressable style={styles.button} onPress={() => onDone(true)} accessibilityRole="button">
-          <Text style={styles.buttonText}>{t.securityContinue}</Text>
-        </Pressable>
-      </View>
-    </View>
+    <ShowKeyView
+      rows={recoveryKeyRows(recoveryKey)}
+      copied={copied}
+      kept={kept}
+      onCopy={copy}
+      onSave={save}
+      onToggleKept={setKept}
+      onContinue={() => onDone(true)}
+    />
   );
 }
 
-function EnterKey({
-  client,
-  padding,
-  onDone,
-}: {
-  client: ClientLike;
-  padding: Padding;
-  onDone: (completed: boolean) => void;
-}) {
+function EnterKey({ client, onDone }: { client: ClientLike; onDone: (completed: boolean) => void }) {
   const [key, setKey] = useState("");
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  const submit = useCallback(async () => {
+  const change = useCallback((next: string) => {
+    setKey(next);
+    setFailed(false);
+  }, []);
+
+  const paste = useCallback(() => {
+    void pasteText()
+      .then((text) => {
+        if (text) change(text.trim());
+      })
+      .catch(() => undefined);
+  }, [change]);
+
+  const unlock = useCallback(async () => {
     if (pending || !key.trim()) return;
     setPending(true);
     setFailed(false);
@@ -95,131 +80,23 @@ function EnterKey({
     setPending(false);
   }, [client, key, onDone, pending]);
 
-  const disabled = pending || key.trim().length === 0;
+  const lost = useCallback(() => {
+    Alert.alert(t.unlockLostTitle, t.unlockLostBody, [
+      { text: t.cancel, style: "cancel" },
+      { text: t.unlockLostConfirm, style: "destructive", onPress: () => onDone(false) },
+    ]);
+  }, [onDone]);
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      style={[styles.screen, padding]}
-    >
-      <View style={styles.hero}>
-        <Text style={styles.title}>{t.securityEnterTitle}</Text>
-        <Text style={styles.body}>{t.securityEnterBody}</Text>
-      </View>
-      <View style={styles.form}>
-        <TextInput
-          style={styles.input}
-          value={key}
-          onChangeText={setKey}
-          placeholder={t.securityEnterPlaceholder}
-          placeholderTextColor={tokens.theme.light.inkFaint}
-          autoCapitalize="none"
-          autoCorrect={false}
-          autoComplete="off"
-          spellCheck={false}
-          returnKeyType="go"
-          editable={!pending}
-          onSubmitEditing={() => void submit()}
-        />
-        <Pressable
-          style={[styles.button, disabled && styles.buttonDisabled]}
-          disabled={disabled}
-          onPress={() => void submit()}
-          accessibilityRole="button"
-        >
-          {pending && <ActivityIndicator color={WHITE} />}
-          <Text style={styles.buttonText}>{t.securityEnterAction}</Text>
-        </Pressable>
-        {failed && <Text style={styles.failure}>{t.securityEnterFailed}</Text>}
-        <Pressable style={styles.later} onPress={() => onDone(false)} accessibilityRole="button">
-          <Text style={styles.laterText}>{t.securityLater}</Text>
-        </Pressable>
-      </View>
-    </KeyboardAvoidingView>
+    <EnterKeyView
+      value={key}
+      failed={failed}
+      pending={pending}
+      canPaste={canUsePasteboard}
+      onChange={change}
+      onPaste={paste}
+      onUnlock={() => void unlock()}
+      onLost={lost}
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    justifyContent: "space-between",
-    paddingHorizontal: 24,
-    backgroundColor: tokens.theme.light.ground,
-  },
-  hero: {
-    gap: 12,
-  },
-  title: {
-    fontSize: 34,
-    fontWeight: "700",
-    color: tokens.color.blueDeep,
-  },
-  body: {
-    fontSize: 18,
-    lineHeight: 26,
-    color: tokens.theme.light.inkSoft,
-  },
-  form: {
-    gap: 10,
-  },
-  keyCard: {
-    gap: 6,
-    paddingVertical: 20,
-    paddingHorizontal: 16,
-    borderRadius: 14,
-    backgroundColor: tokens.color.blueSoft,
-  },
-  keyRow: {
-    fontSize: 24,
-    fontWeight: "600",
-    letterSpacing: 2,
-    textAlign: "center",
-    color: tokens.color.blueDeep,
-  },
-  hint: {
-    fontSize: 14,
-    textAlign: "center",
-    color: tokens.theme.light.inkSoft,
-  },
-  input: {
-    height: 52,
-    paddingHorizontal: 16,
-    borderRadius: 14,
-    fontSize: 18,
-    color: tokens.theme.light.ink,
-    backgroundColor: tokens.color.blueSoft,
-  },
-  button: {
-    marginTop: 8,
-    height: 56,
-    borderRadius: 999,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-    backgroundColor: tokens.color.blue,
-  },
-  buttonDisabled: {
-    opacity: 0.6,
-  },
-  buttonText: {
-    fontSize: 18,
-    fontWeight: "600",
-    color: WHITE,
-  },
-  failure: {
-    fontSize: 14,
-    textAlign: "center",
-    color: tokens.color.danger,
-  },
-  later: {
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  laterText: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: tokens.color.blue,
-  },
-});

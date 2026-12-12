@@ -1,33 +1,19 @@
-import { tokens } from "@kazimo/shared";
 import { Stack } from "expo-router";
-import { StatusBar } from "expo-status-bar";
 import { StyleSheet } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { SessionProvider } from "../src/session-context";
+import { useTheme } from "../src/theme";
 
 export default function RootLayout() {
+  const { color } = useTheme();
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
-        <SessionProvider>
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: tokens.theme.light.ground },
-            }}
-          >
-            <Stack.Screen name="index" />
-            <Stack.Screen name="new" options={{ presentation: "modal" }} />
-            <Stack.Screen name="pair" options={{ presentation: "modal" }} />
-            <Stack.Screen name="frame" options={{ presentation: "modal" }} />
-            <Stack.Screen
-              name="call/[roomId]"
-              options={{ presentation: "fullScreenModal", animation: "fade" }}
-            />
-          </Stack>
-          <StatusBar style="dark" />
-        </SessionProvider>
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.ground } }}>
+          <Stack.Screen name="(app)" />
+          <Stack.Screen name="dev/gallery/index" options={{ animation: "none" }} />
+          <Stack.Screen name="dev/gallery/[screen]" options={{ animation: "none" }} />
+        </Stack>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
