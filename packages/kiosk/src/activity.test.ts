@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { fallbackTint } from "@kazimo/shared";
 import {
-  badgeFor,
   cleared,
   emptyActivity,
+  messageChipOf,
   withMissed,
   withoutMissedFrom,
   withoutUnreadFrom,
@@ -43,20 +44,21 @@ describe("activity", () => {
     expect(after.unread.map((item) => item.from)).toEqual(["Maria"]);
   });
 
-  test("badge groups are ordered by most recent sender", () => {
-    let activity = withUnread(emptyActivity(), { ...textFrom("@rui", "Rui"), timestamp: 1 });
-    activity = withUnread(activity, { ...textFrom("@ana", "Ana"), timestamp: 5 });
-    activity = withUnread(activity, { ...textFrom("@rui", "Rui"), timestamp: 2 });
-    expect(badgeFor(activity)?.unread.map((g) => g.name)).toEqual(["Ana", "Rui"]);
+  test("the chip names the latest sender in their colour", () => {
+    let activity = withUnread(emptyActivity(), { ...textFrom("@rui", "Rui"), timestamp: 1, tint: "ambar" });
+    activity = withUnread(activity, { ...textFrom("@ana", "Ana"), timestamp: 5, tint: "violeta" });
+    activity = withUnread(activity, { ...textFrom("@rui", "Rui"), timestamp: 2, tint: "ambar" });
+    expect(messageChipOf(activity)).toEqual({ userId: "@ana", name: "Ana", tint: "violeta" });
   });
 
-  test("badge groups by name with counts", () => {
-    let activity = withUnread(emptyActivity(), textFrom("@rui", "Rui"));
-    activity = withUnread(activity, textFrom("@rui", "Rui"));
-    activity = withMissed(activity, { userId: "@maria", from: "Maria", timestamp: 3 });
-    const badge = badgeFor(activity);
-    expect(badge?.unread).toEqual([{ name: "Rui", count: 2 }]);
-    expect(badge?.missed).toEqual([{ name: "Maria", count: 1 }]);
+  test("missed calls alone raise no chip", () => {
+    const activity = withMissed(emptyActivity(), { userId: "@maria", from: "Maria", timestamp: 3 });
+    expect(messageChipOf(activity)).toBeNull();
+  });
+
+  test("a sender without a stored colour still gets a stable one", () => {
+    const activity = withUnread(emptyActivity(), textFrom("@rui", "Rui"));
+    expect(messageChipOf(activity)?.tint).toBe(fallbackTint("@rui"));
   });
 
   test("walking the unread shows them oldest first, each one leaving once shown", () => {
@@ -69,11 +71,11 @@ describe("activity", () => {
       activity = withoutUnreadItem(activity, item);
     }
     expect(shown).toEqual(["Rui um", "Ana dois", "Rui um"]);
-    expect(badgeFor(activity)).toBeNull();
+    expect(messageChipOf(activity)).toBeNull();
   });
 
   test("no badge when nothing pending", () => {
-    expect(badgeFor(emptyActivity())).toBeNull();
-    expect(badgeFor(withRinging(emptyActivity(), "Maria"))).toBeNull();
+    expect(messageChipOf(emptyActivity())).toBeNull();
+    expect(messageChipOf(withRinging(emptyActivity(), "Maria"))).toBeNull();
   });
 });

@@ -12,10 +12,12 @@ import {
   type DialLabelSet,
   FRAME_EVENT_TYPE,
   type FrameContact,
+  fallbackTint,
   type HistoryMessage,
   type KioskConfig,
   type KioskState,
   type Person,
+  type PersonTint,
   type PhotoRef,
   type PhotosResult,
   type Presence,
@@ -52,13 +54,14 @@ import { type FaceEntry, faceEntries, faceName, focusAfter } from "../faces";
 import { stringsFor } from "../i18n";
 import { createIdleReturn, returnsToIdle } from "../idle";
 import { isNightAt } from "../night";
-import { mayAutoAnswer, mayInterrupt } from "../presence";
+import { mainScreenOn, mayAutoAnswer, mayInterrupt } from "../presence";
 import { playConnected, playEnded, playMessage, startRinging, stopRinging } from "../sounds";
 import { CallHost, type CallIntent, RTC_MEMBER_TYPES } from "./call";
 import {
   adminPresent,
   type ContactStateEntry,
   contactsToProvision,
+  contactTints,
   desiredContacts,
   directRoomsByPeer,
   displayNameOf,
@@ -66,6 +69,7 @@ import {
   removedContacts,
   repairedPowerLevels,
   statusNeedsUpdate,
+  tintWrites,
 } from "./contacts";
 import { ensureCryptoIdentity, secretStorageCallbacks } from "./crypto";
 import { plainMediaUrl } from "./media";
@@ -105,6 +109,7 @@ export interface KioskCallbacks {
   reportRingDevices: (devices: RingDevices) => void;
   reportPaired: (paired: boolean) => void;
   reportDialLabels: (labels: DialLabelSet) => void;
+  reportDialScreen: (on: boolean) => void;
   announce: (announcement: Announcement) => void;
   stopVoice: () => void;
   reportFault: (reason: string) => void;
@@ -149,6 +154,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
   let ringStaleSink: ((userId: string, tokens: string[]) => void) | null = null;
   let dialSink: ((event: DialEvent) => void) | null = null;
   let voiceSink: (() => void) | null = null;
+  let screenSink: (() => void) | null = null;
   let voicePlaying = false;
   let pairingAttempts = 0;
   let presence: Presence = "unknown";
@@ -241,6 +247,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     let controlRoomId: string | null = null;
     let namedContacts = new Map<string, FrameContact>();
     let hiddenContacts = new Set<string>();
+    let personTints = new Map<string, PersonTint>();
 
     const findControlRoom = () =>
       joinedRooms().find((room) => room.currentState.getStateEvents(CONTROL_EVENT_TYPE, "") !== null)
@@ -258,6 +265,8 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       return room.currentState.getStateEvents(CONTACT_EVENT_TYPE).map((event) => ({
         stateKey: event.getStateKey() ?? "",
         content: event.getContent(),
+        timestamp: event.getTs(),
+        previousContent: event.getPrevContent(),
       }));
     };
 
@@ -265,9 +274,28 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       const entries = contactStateEntries();
       namedContacts = desiredContacts(entries);
       hiddenContacts = removedContacts(entries);
+      personTints = contactTints(entries);
     };
 
     const nameOf = (userId: string, fallback: string) => displayNameOf(namedContacts, userId, fallback);
+
+    const tintOf = (userId: string): PersonTint => personTints.get(userId) ?? fallbackTint(userId);
+
+    const writeMissingTints = async () => {
+      const room = controlRoomId ? matrix.getRoom(controlRoomId) : null;
+      if (!room?.currentState.maySendStateEvent(CONTACT_EVENT_TYPE, config.userId)) return;
+      for (const write of tintWrites(contactStateEntries())) {
+        if (stopped) return;
+        await matrix
+          .sendStateEvent(
+            room.roomId,
+            CONTACT_EVENT_TYPE as keyof StateEvents,
+            write.content as unknown as StateEvents[keyof StateEvents],
+            write.stateKey,
+          )
+          .catch((error) => console.error(`contact tint write failed for ${write.stateKey}`, error));
+      }
+    };
 
     const createControlRoom = async () => {
       const created = await matrix.createRoom({
@@ -321,11 +349,22 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
 
     voiceSink = reportDialLabels;
 
+    let lastDialScreen: boolean | null = null;
+    const reportDialScreen = () => {
+      const on = mainScreenOn(shown, night, presence);
+      if (on === lastDialScreen) return;
+      lastDialScreen = on;
+      callbacks.reportDialScreen(on);
+    };
+
+    screenSink = reportDialScreen;
+
     const show = (state: KioskState) => {
       if (state.kind !== "incoming-call") stopRinging();
       mode = state.kind;
       shown = state;
       reportDialLabels();
+      reportDialScreen();
       callbacks.setState(state);
     };
 
@@ -357,6 +396,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       if (now !== night) {
         night = now;
         callbacks.setNight(night);
+        reportDialScreen();
       }
     }, NIGHT_CHECK_MS);
     timers.add(nightTimer);
@@ -368,6 +408,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         userId,
         displayName: nameOf(userId, member?.name ?? userId),
         avatarUrl: mxc ? await plainMediaUrl(matrix, mxc) : null,
+        tint: tintOf(userId),
       };
     };
 
@@ -513,6 +554,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         userId: entry.userId,
         displayName: faceName(namedContacts.get(entry.userId)?.name, member?.name ?? entry.userId),
         avatarUrl: mxc ? (faceAvatars.get(mxc) ?? null) : null,
+        tint: tintOf(entry.userId),
       };
     };
 
@@ -566,7 +608,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       if (!payload) {
         show({
           kind: "message",
-          from: { userId: item.userId, displayName: item.from, avatarUrl: null },
+          from: { userId: item.userId, displayName: item.from, avatarUrl: null, tint: tintOf(item.userId) },
           text: item.body ?? "",
         });
         scheduleIdleReturn();
@@ -628,7 +670,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       const room = joinedRooms().find((candidate) => candidate.getMember(sender));
       const from = room
         ? await personFor(room, sender)
-        : { userId: sender, displayName: sender, avatarUrl: null };
+        : { userId: sender, displayName: sender, avatarUrl: null, tint: tintOf(sender) };
       show({ kind: "message", from, photo });
       scheduleIdleReturn();
       return { shown: 1, from: from.displayName, timestamp: photo.timestamp };
@@ -715,6 +757,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         const item: UnreadItem = {
           userId: sender,
           from: nameOf(sender, room.getMember(sender)?.name ?? sender),
+          tint: tintOf(sender),
           kind,
           body: body ? body.slice(0, UNREAD_BODY_MAX_CHARS) : null,
           timestamp: Date.now(),
@@ -911,6 +954,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
           reconcileRequested = false;
           refreshNamedContacts();
           await repairControlPowerLevels();
+          await writeMissingTints();
           const existing = directRoomsByPeer(roomViews(), config.userId);
           for (const [userId, roomId] of provisionedRooms) {
             if (!existing.has(userId)) existing.set(userId, roomId);
@@ -1129,6 +1173,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     },
     setPresence(next) {
       presence = next;
+      screenSink?.();
     },
     setVoicePlaying(playing) {
       voicePlaying = playing;

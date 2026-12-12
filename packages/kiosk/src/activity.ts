@@ -1,4 +1,10 @@
-import type { ActivitySummary, MissedCall, UnreadItem } from "@kazimo/shared";
+import {
+  type ActivitySummary,
+  fallbackTint,
+  type MissedCall,
+  type PersonTint,
+  type UnreadItem,
+} from "@kazimo/shared";
 
 const MAX_UNREAD = 20;
 const MAX_MISSED = 10;
@@ -40,31 +46,17 @@ export const cleared = (activity: ActivitySummary, what: "unread" | "missed"): A
   [what]: [],
 });
 
-export interface BadgeGroup {
+export interface MessageChip {
+  userId: string;
   name: string;
-  count: number;
+  tint: PersonTint;
 }
 
-export interface Badge {
-  missed: BadgeGroup[];
-  unread: BadgeGroup[];
-}
-
-const grouped = (items: { from: string; timestamp: number }[]): BadgeGroup[] => {
-  const groups = new Map<string, { count: number; latest: number }>();
-  for (const item of items) {
-    const group = groups.get(item.from) ?? { count: 0, latest: 0 };
-    groups.set(item.from, { count: group.count + 1, latest: Math.max(group.latest, item.timestamp) });
-  }
-  return [...groups.entries()]
-    .sort(([, a], [, b]) => b.latest - a.latest)
-    .map(([name, { count }]) => ({ name, count }));
-};
-
-export const badgeFor = (activity: ActivitySummary | undefined): Badge | null => {
-  if (!activity || (activity.unread.length === 0 && activity.missed.length === 0)) return null;
-  return {
-    missed: grouped(activity.missed),
-    unread: grouped(activity.unread),
-  };
+export const messageChipOf = (activity: ActivitySummary | undefined): MessageChip | null => {
+  const latest = activity?.unread.reduce<UnreadItem | null>(
+    (newest, item) => (newest && newest.timestamp > item.timestamp ? newest : item),
+    null,
+  );
+  if (!latest) return null;
+  return { userId: latest.userId, name: latest.from, tint: latest.tint ?? fallbackTint(latest.userId) };
 };

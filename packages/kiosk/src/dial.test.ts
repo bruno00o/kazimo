@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import type { DialEvent, KioskState, Person } from "@kazimo/shared";
+import {
+  type DialCapability,
+  type DialEvent,
+  dialLabelsCommand,
+  type KioskState,
+  PERSON_TINTS,
+  type Person,
+  type PersonTint,
+  tonesOf,
+} from "@kazimo/shared";
 import { type DialContext, dialIntentFor, dialLabelsFor } from "./dial";
 import { type Strings, stringsFor } from "./i18n";
 
@@ -20,10 +29,15 @@ const at = (mode: KioskState["kind"], extra: Partial<DialContext> = {}): DialCon
 const pt = stringsFor("pt-PT");
 const LANGS = ["en", "fr", "es", "pt-PT"];
 
+const TINTS: Record<string, PersonTint> = { Ana: "violeta", Tiago: "tijolo" };
+const DEFAULT_TINT: PersonTint = "petroleo";
+const LIGHT = tonesOf(DEFAULT_TINT).light;
+
 const person = (displayName: string): Person => ({
   userId: `@${displayName.toLowerCase().replace(/\W/g, "")}:example.org`,
   displayName,
   avatarUrl: null,
+  tint: TINTS[displayName] ?? DEFAULT_TINT,
 });
 
 const screens = {
@@ -147,13 +161,14 @@ describe("a voice is playing", () => {
       of: 2,
       gi: "call",
       mi: "stop",
+      tint: LIGHT,
     });
   });
 
   test("the call labels stay during a voice", () => {
     const { plain, rich } = labelsOn(screens.inCall("João"), { voicePlaying: true });
     expect(plain).toEqual({ green: "", magenta: "Desligar" });
-    expect(rich).toEqual({ green: "", magenta: "Desligar", title: "João", mi: "hangup" });
+    expect(rich).toEqual({ green: "", magenta: "Desligar", title: "João", mi: "hangup", tint: LIGHT });
   });
 });
 
@@ -169,7 +184,7 @@ describe("plain labels, for a Dial without the extension", () => {
 
   test("a message offers the next one while some remain", () => {
     expect(labelsOn(screens.message(), { unread: 1 }).plain).toEqual({
-      green: "Mensagem seguinte",
+      green: "Seguinte",
       magenta: "Voltar",
     });
     expect(labelsOn(screens.message()).plain).toEqual({ green: "", magenta: "Voltar" });
@@ -206,6 +221,7 @@ describe("rich labels, for a Dial that shows a title", () => {
       of: 3,
       gi: "call",
       mi: "back",
+      tint: LIGHT,
     });
   });
 
@@ -229,12 +245,14 @@ describe("rich labels, for a Dial that shows a title", () => {
       title: "João",
       gi: "call",
       mi: "hangup",
+      tint: LIGHT,
     });
     expect(labelsOn(screens.inCall("João")).rich).toEqual({
       green: "",
       magenta: "Desligar",
       title: "João",
       mi: "hangup",
+      tint: LIGHT,
     });
   });
 
@@ -245,7 +263,7 @@ describe("rich labels, for a Dial that shows a title", () => {
       gi: "message",
     });
     expect(labelsOn(screens.message(), { unread: 1 }).rich).toEqual({
-      green: "Mensagem seguinte",
+      green: "Seguinte",
       magenta: "Voltar",
       gi: "next",
       mi: "back",
@@ -269,6 +287,35 @@ describe("rich labels, for a Dial that shows a title", () => {
     for (const lang of LANGS) {
       const { rich } = labelsOn(screens.faces(["Rui", "Ana"], 1), { voicePlaying: true }, stringsFor(lang));
       expect(rich).toMatchObject({ title: "Ana", at: 2, of: 2, gi: "call", mi: "stop" });
+    }
+  });
+});
+
+describe("the person colour", () => {
+  test("follows the focused face, as the light tone of its tint", () => {
+    expect(labelsOn(screens.faces(["Rui", "Ana"], 1)).rich.tint).toBe(tonesOf("violeta").light);
+    expect(labelsOn(screens.faces(["Rui", "Ana"], 0)).rich.tint).toBe(LIGHT);
+  });
+
+  test("colours the caller while ringing and during the call", () => {
+    expect(labelsOn(screens.ringing("Tiago")).rich.tint).toBe(tonesOf("tijolo").light);
+    expect(labelsOn(screens.inCall("Tiago")).rich.tint).toBe(tonesOf("tijolo").light);
+  });
+
+  test("stays out of the plain labels and of screens without a name", () => {
+    expect(labelsOn(screens.ringing("Tiago")).plain).not.toHaveProperty("tint");
+    expect(labelsOn(screens.message(), { unread: 1 }).rich).not.toHaveProperty("tint");
+    expect(labelsOn(screens.faces([])).rich).not.toHaveProperty("tint");
+  });
+
+  test("every person tint survives the trip to a Dial that shows colours", () => {
+    const caps = new Set<DialCapability>(["title", "icons", "tint"]);
+    for (const tint of PERSON_TINTS) {
+      const state: KioskState = { kind: "incoming-call", caller: { ...person("Rui"), tint } };
+      expect(dialLabelsCommand(labelsOn(state), caps)).toMatchObject({
+        title: "Rui",
+        tint: tonesOf(tint).light,
+      });
     }
   });
 });

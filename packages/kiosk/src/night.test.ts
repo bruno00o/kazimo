@@ -25,8 +25,8 @@ describe("isNightHour", () => {
 });
 
 describe("screenThemeClass", () => {
-  test("the night is always dark, the day stays light", () => {
-    expect(screenThemeClass(true)).toBe("theme-dark");
-    expect(screenThemeClass(false)).toBe("theme-light");
+  test("every screen takes the night theme at night and the day theme otherwise", () => {
+    expect(screenThemeClass(true)).toBe("theme-night");
+    expect(screenThemeClass(false)).toBe("theme-day");
   });
 });

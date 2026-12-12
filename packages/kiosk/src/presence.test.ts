@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { Presence } from "@kazimo/shared";
-import { mayAutoAnswer, mayInterrupt, screenAsleep } from "./presence";
+import type { KioskState, Presence } from "@kazimo/shared";
+import { mainScreenOn, mayAutoAnswer, mayInterrupt, screenAsleep } from "./presence";
 
 const DAY = false;
 const NIGHT = true;
@@ -55,5 +55,27 @@ describe("message announcements", () => {
 
   test("the night is always a silent badge", () => {
     for (const presence of PRESENCES) expect(mayInterrupt(NIGHT, presence)).toBe(false);
+  });
+});
+
+describe("main screen, as the Dial follows it", () => {
+  const IDLE: KioskState = { kind: "idle", photo: null };
+  const RINGING: KioskState = {
+    kind: "incoming-call",
+    caller: { userId: "@joao:example.org", displayName: "João", avatarUrl: null, tint: "tijolo" },
+  };
+
+  test("the idle frame at night is off", () => {
+    expect(mainScreenOn(IDLE, NIGHT, "present")).toBe(false);
+  });
+
+  test("an empty room by day lets the idle frame go off", () => {
+    expect(mainScreenOn(IDLE, DAY, "absent")).toBe(false);
+    expect(mainScreenOn(IDLE, DAY, "present")).toBe(true);
+  });
+
+  test("anything but the idle frame keeps the screen on, even at night", () => {
+    for (const presence of PRESENCES) expect(mainScreenOn(RINGING, NIGHT, presence)).toBe(true);
+    expect(mainScreenOn({ kind: "faces", people: [], focused: 0 }, NIGHT, "absent")).toBe(true);
   });
 });

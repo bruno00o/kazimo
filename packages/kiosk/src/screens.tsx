@@ -1,27 +1,33 @@
-import type { A2uiNode, ActivitySummary, KioskState, Person, PhotoRef, WeatherSummary } from "@kazimo/shared";
-import { formatPairingCode, pairingQrPayload, tokens } from "@kazimo/shared";
-import { MessageSquare, Phone } from "lucide-react";
+import type {
+  A2uiNode,
+  ActivitySummary,
+  KioskState,
+  Person,
+  PersonTint,
+  PhotoRef,
+  WeatherSummary,
+} from "@kazimo/shared";
+import { formatPairingCode, pairingQrPayload, tokens, tonesOf } from "@kazimo/shared";
 import { toString as qrToString } from "qrcode";
-import { useEffect, useState } from "react";
-import { A2uiView, ICONS } from "./a2ui";
-import { type BadgeGroup, badgeFor } from "./activity";
-import { faceMarkers } from "./faces";
-import { stringsFor } from "./i18n";
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { A2uiView } from "./a2ui";
+import { messageChipOf } from "./activity";
+import { type FaceMarker, faceMarker } from "./faces";
+import { type Strings, stringsFor } from "./i18n";
+import { ICONS, MessageIcon, PhoneMissedIcon } from "./icons";
+import { KazimoSymbol } from "./logo";
+import { boundName, initialOf } from "./names";
 import { screenThemeClass } from "./night";
 import { useKioskState } from "./state";
 
-function useScreenClass() {
-  const { night } = useKioskState();
-  return `screen ${screenThemeClass(night)}`;
-}
-
-function Aurora({ periodMs, color }: { periodMs: number; color?: string }) {
-  const style = {
-    "--aurora-period": `${periodMs}ms`,
-    ...(color && { "--aurora-color": color }),
-  } as React.CSSProperties;
-  return <div className="aurora" style={style} />;
-}
+export const tintStyle = (tint: PersonTint): CSSProperties => {
+  const tones = tonesOf(tint);
+  return {
+    "--tint": tones.light,
+    "--tint-deep": tones.deep,
+    "--tint-night": tones.night,
+  } as CSSProperties;
+};
 
 function useNow() {
   const [now, setNow] = useState(() => new Date());
@@ -33,171 +39,200 @@ function useNow() {
 }
 
 const timeLabel = (now: Date, locale: string) =>
-  now.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  now.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
-function Clock({ locale }: { locale: string }) {
-  const now = useNow();
-  return (
-    <>
-      <div className="clock">{timeLabel(now, locale)}</div>
-      <div className="date">
-        {now.toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" })}
-      </div>
-    </>
-  );
+type PhotoShape = "landscape" | "portrait";
+
+const knownShapes = new Map<string, PhotoShape>();
+
+function usePhotoShape(url: string | null): PhotoShape | null {
+  const [shape, setShape] = useState<PhotoShape | null>(() => (url ? (knownShapes.get(url) ?? null) : null));
+  useEffect(() => {
+    if (!url) return;
+    const known = knownShapes.get(url);
+    if (known) {
+      setShape(known);
+      return;
+    }
+    let live = true;
+    const probe = new Image();
+    probe.onload = () => {
+      const measured: PhotoShape = probe.naturalHeight > probe.naturalWidth ? "portrait" : "landscape";
+      knownShapes.set(url, measured);
+      if (live) setShape(measured);
+    };
+    probe.onerror = () => {
+      if (live) setShape("landscape");
+    };
+    probe.src = url;
+    return () => {
+      live = false;
+    };
+  }, [url]);
+  return url ? shape : "landscape";
 }
 
-function AmbientPills({
-  locale,
-  weather,
-  showTime,
+function PersonDisc({
+  person,
+  className,
+  halo = true,
+  marker = null,
 }: {
-  locale: string;
-  weather: WeatherSummary | null;
-  showTime: boolean;
+  person: Person;
+  className: string;
+  halo?: boolean;
+  marker?: FaceMarker | null;
 }) {
-  const now = useNow();
-  if (!weather && !showTime) return null;
-  const WeatherIcon = weather ? ICONS[weather.icon] : null;
+  const MarkerIcon = marker === "missed" ? PhoneMissedIcon : MessageIcon;
   return (
-    <div className="ambient-pills">
-      {showTime && (
-        <div className="activity-pill">
-          <span>{timeLabel(now, locale)}</span>
-        </div>
+    <div className={`disc ${className}${halo ? " disc-halo" : ""}`} style={tintStyle(person.tint)}>
+      {person.avatarUrl ? (
+        <img className="disc-photo" src={person.avatarUrl} alt="" />
+      ) : (
+        <span className="disc-initial">{initialOf(person.displayName)}</span>
       )}
-      {weather && WeatherIcon && (
-        <div className="activity-pill">
-          <WeatherIcon strokeWidth={2.25} />
-          <span>{weather.tempC}°</span>
-        </div>
+      {marker && (
+        <span className="disc-marker">
+          <MarkerIcon />
+        </span>
       )}
     </div>
   );
 }
 
-function Avatar({ person, size }: { person: Person; size: string }) {
-  if (person.avatarUrl) {
-    return <img className="avatar" src={person.avatarUrl} alt="" style={{ width: size, height: size }} />;
-  }
+function MessageChip({ activity }: { activity?: ActivitySummary }) {
+  const chip = messageChipOf(activity);
+  if (!chip) return null;
   return (
-    <div className="avatar-fallback" style={{ width: size, height: size, fontSize: `calc(${size} / 2.3)` }}>
-      {person.displayName.charAt(0).toUpperCase()}
+    <div className="chip" style={tintStyle(chip.tint)}>
+      <MessageIcon />
+      <span>{chip.name}</span>
     </div>
   );
 }
 
-const MAX_BADGE_NAMES = 2;
-
-const groupNames = (groups: BadgeGroup[], others: string) => {
-  const shown = groups
-    .slice(0, MAX_BADGE_NAMES)
-    .map((group) => group.name)
-    .join(", ");
-  return groups.length > MAX_BADGE_NAMES ? `${shown} ${others}` : shown;
-};
-
-function ActivityBadges({
-  activity,
-  hint,
-  others,
-}: {
-  activity?: ActivitySummary;
-  hint: string;
-  others: string;
-}) {
-  const badge = badgeFor(activity);
-  if (!badge) return null;
+function Weather({ weather }: { weather: WeatherSummary | null }) {
+  if (!weather) return null;
+  const Icon = ICONS[weather.icon];
   return (
-    <div className="activity-badges">
-      <div className="activity-pills">
-        {badge.missed.length > 0 && (
-          <div className="activity-pill">
-            <Phone fill="currentColor" />
-            <span>{groupNames(badge.missed, others)}</span>
-          </div>
-        )}
-        {badge.unread.length > 0 && (
-          <div className="activity-pill">
-            <MessageSquare fill="currentColor" />
-            <span>{groupNames(badge.unread, others)}</span>
-          </div>
-        )}
-      </div>
-      <div className="activity-hint">{hint}</div>
+    <div className="weather">
+      <Icon />
+      <span>{weather.tempC}°</span>
     </div>
   );
+}
+
+function PhotoVeil() {
+  return <div className="veil" />;
 }
 
 export function IdleScreen({
   photo,
   locale,
   activity,
-  badgeHint,
-  badgeOthers,
   weather,
+  night,
 }: {
   photo: PhotoRef | null;
   locale: string;
   activity?: ActivitySummary;
-  badgeHint: string;
-  badgeOthers: string;
   weather: WeatherSummary | null;
+  night: boolean;
 }) {
-  if (photo) {
-    return (
-      <div className="screen theme-dark">
-        <img className="photo-backdrop" src={photo.url} alt="" />
-        <img className="photo-full" src={photo.url} alt="" />
-        {photo.caption && (
-          <>
-            <div className="photo-scrim" />
-            <div className="photo-caption">{photo.caption}</div>
-          </>
+  const now = useNow();
+  const shape = usePhotoShape(photo?.url ?? null);
+  const layout = photo && !night ? shape : "landscape";
+  const classes = ["screen", "idle", screenThemeClass(night), `idle-${layout ?? "pending"}`];
+  return (
+    <div className={classes.join(" ")}>
+      {photo && (
+        <div className={night ? "idle-photo idle-photo-gone" : "idle-photo"}>
+          <img src={photo.url} alt="" />
+          {layout === "landscape" && <PhotoVeil />}
+        </div>
+      )}
+      <div className="band">
+        <div className="band-clock">
+          <div className="clock">{timeLabel(now, locale)}</div>
+          <div className="band-day">
+            <div className="day">{now.toLocaleDateString(locale, { weekday: "long" })}</div>
+            <div className="date">{now.toLocaleDateString(locale, { day: "numeric", month: "long" })}</div>
+          </div>
+        </div>
+        <div className="band-side">
+          <MessageChip activity={activity} />
+          {!night && <Weather weather={weather} />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CallLayout({
+  person,
+  className,
+  night,
+  rings,
+  children,
+}: {
+  person: Person;
+  className: string;
+  night: boolean;
+  rings: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`screen call ${screenThemeClass(night)} ${className}`} style={tintStyle(person.tint)}>
+      <div className="ring-box">
+        {rings && (
+          <div className="rings">
+            <div className="ring ring-outer" />
+            <div className="ring ring-inner" />
+          </div>
         )}
-        <ActivityBadges activity={activity} hint={badgeHint} others={badgeOthers} />
-        <AmbientPills locale={locale} weather={weather} showTime />
+        <PersonDisc person={person} className="disc-call" halo={!rings || person.avatarUrl !== null} />
       </div>
-    );
-  }
-  return (
-    <div className="screen theme-dark">
-      <Aurora periodMs={tokens.breath.idleMs} />
-      <Clock locale={locale} />
-      <ActivityBadges activity={activity} hint={badgeHint} others={badgeOthers} />
-      <AmbientPills locale={locale} weather={weather} showTime={false} />
+      <div className="call-text">
+        <div className="name">{boundName(person.displayName)}</div>
+        {children}
+      </div>
     </div>
   );
 }
 
-export function IncomingCallScreen({ caller, verb }: { caller: Person; verb: string }) {
-  const screenClass = useScreenClass();
+export function IncomingCallScreen({
+  caller,
+  verb,
+  night,
+}: {
+  caller: Person;
+  verb: string;
+  night: boolean;
+}) {
   return (
-    <div className={screenClass}>
-      <Aurora periodMs={tokens.breath.callMs} />
-      <div className="rings" style={{ width: "34vh", height: "34vh" }}>
-        <div className="ring" />
-        <div className="ring" />
-        <Avatar person={caller} size="34vh" />
-      </div>
-      <div className="name">{caller.displayName}</div>
-      <div className="soft">{verb}</div>
-    </div>
+    <CallLayout person={caller} className="call-incoming" night={night} rings>
+      <div className="verb">{verb}</div>
+    </CallLayout>
   );
 }
 
-export function InCallScreen() {
-  return <div style={{ position: "fixed", inset: 0, background: tokens.theme.dark.ground }} />;
+export function InCallScreen({ caller, night }: { caller: Person; night: boolean }) {
+  return (
+    <CallLayout person={caller} className="call-active" night={night} rings={false}>
+      <div className="wait-dots">
+        <span />
+        <span />
+        <span />
+      </div>
+    </CallLayout>
+  );
 }
-
-const FACE_SIZE = "46vh";
-const NEIGHBOUR_SIZE = "24vh";
 
 function FaceNeighbour({ person, side }: { person: Person | undefined; side: "previous" | "next" }) {
   if (!person) return null;
   return (
     <div className={`face-neighbour face-neighbour-${side}`}>
-      <Avatar person={person} size={NEIGHBOUR_SIZE} />
+      <PersonDisc person={person} className="disc-neighbour" halo={false} />
     </div>
   );
 }
@@ -206,72 +241,114 @@ export function FacesScreen({
   people,
   focused,
   activity,
+  night,
 }: {
   people: Person[];
   focused: number;
   activity?: ActivitySummary;
+  night: boolean;
 }) {
-  const screenClass = useScreenClass();
   const person = people[focused];
   if (!person) return null;
-  const markers = faceMarkers(activity, person.userId);
   return (
-    <div className={screenClass}>
-      <Aurora periodMs={tokens.breath.idleMs} />
+    <div className={`screen faces ${screenThemeClass(night)}`}>
       <FaceNeighbour person={people[focused - 1]} side="previous" />
       <FaceNeighbour person={people[focused + 1]} side="next" />
       <div key={person.userId} className="face">
-        <div className="face-portrait">
-          <Avatar person={person} size={FACE_SIZE} />
-          {(markers.missed || markers.unread) && (
-            <div className="face-markers">
-              {markers.missed && (
-                <span className="face-marker">
-                  <Phone fill="currentColor" />
-                </span>
-              )}
-              {markers.unread && (
-                <span className="face-marker">
-                  <MessageSquare fill="currentColor" />
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-        <div className="name">{person.displayName}</div>
+        <PersonDisc person={person} className="disc-face" marker={faceMarker(activity, person.userId)} />
+        <div className="name face-name">{boundName(person.displayName)}</div>
       </div>
     </div>
   );
 }
 
-export function MessageScreen({ from, text, photo }: { from: Person; text?: string; photo?: PhotoRef }) {
-  const screenClass = useScreenClass();
+const MESSAGE_TEXT_STEPS = ["8vh", "7.5vh", "7vh", "6.5vh", "6vh", tokens.type.floor];
+
+const sentencesOf = (text: string): string[] => text.match(/[^.?!]+[.?!]*\s*/g) ?? [text];
+
+function FittedText({ text, lines, className }: { text: string; lines: number; className: string }) {
+  const [step, setStep] = useState(0);
+  const [kept, setKept] = useState(() => sentencesOf(text).length);
+  const ref = useRef<HTMLDivElement>(null);
+  const sentences = sentencesOf(text);
+
+  useLayoutEffect(() => {
+    setStep(0);
+    setKept(sentencesOf(text).length);
+  }, [text]);
+
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element || element.scrollHeight <= element.clientHeight + 1) return;
+    if (step < MESSAGE_TEXT_STEPS.length - 1) setStep(step + 1);
+    else if (kept > 1) setKept(kept - 1);
+  });
+
+  const style = {
+    fontSize: MESSAGE_TEXT_STEPS[step],
+    WebkitLineClamp: lines,
+  } as CSSProperties;
   return (
-    <div className={screenClass}>
-      <Aurora periodMs={tokens.breath.idleMs} />
-      {photo && <img className="message-photo" src={photo.url} alt="" />}
-      <div className="sender">{from.displayName}</div>
-      {text && <div className="message-text">{text}</div>}
-      {photo?.caption && <div className="caption">{photo.caption}</div>}
+    <div ref={ref} className={className} style={style}>
+      {sentences.slice(0, kept).join("").trim()}
     </div>
   );
 }
 
-export function AssistantScreen({ tree }: { tree: A2uiNode }) {
-  const screenClass = useScreenClass();
+const TEXT_LINES_WITH_PHOTO = 2;
+const TEXT_LINES_ALONE = 3;
+
+export function MessageScreen({
+  from,
+  text,
+  photo,
+  night,
+}: {
+  from: Person;
+  text?: string;
+  photo?: PhotoRef;
+  night: boolean;
+}) {
+  const theme = screenThemeClass(night);
+  if (photo) {
+    const words = text || photo.caption;
+    return (
+      <div className={`screen message message-photo ${theme}`}>
+        <img className="message-picture" src={photo.url} alt="" />
+        <PhotoVeil />
+        <div className="message-foot">
+          <div className="message-sender">
+            <PersonDisc person={from} className="disc-sender" />
+            <div className="sender">{boundName(from.displayName)}</div>
+          </div>
+          {words && <FittedText text={words} lines={TEXT_LINES_WITH_PHOTO} className="message-text" />}
+        </div>
+      </div>
+    );
+  }
   return (
-    <div className={screenClass}>
+    <div className={`screen message message-alone ${theme}`}>
+      <div className="message-sender">
+        <PersonDisc person={from} className="disc-message" />
+        <div className="name">{boundName(from.displayName)}</div>
+      </div>
+      {text && <FittedText text={text} lines={TEXT_LINES_ALONE} className="message-text" />}
+    </div>
+  );
+}
+
+export function AssistantScreen({ tree, night }: { tree: A2uiNode; night: boolean }) {
+  return (
+    <div className={`screen assistant ${screenThemeClass(night)}`}>
       <A2uiView tree={tree} />
     </div>
   );
 }
 
-export function DegradedScreen({ title }: { title: string }) {
-  const screenClass = useScreenClass();
+export function DegradedScreen({ title, night }: { title: string; night: boolean }) {
   return (
-    <div className={screenClass}>
-      <Aurora periodMs={tokens.breath.idleMs} color="rgba(95, 99, 104, 0.14)" />
-      <div className="degraded-title">{title}</div>
+    <div className={`screen degraded ${screenThemeClass(night)}`}>
+      <p className="degraded-title">{title}</p>
     </div>
   );
 }
@@ -286,7 +363,7 @@ function usePairingQr(userId: string, code: string) {
       type: "svg",
       margin: QR_MARGIN_MODULES,
       errorCorrectionLevel: "M",
-      color: { dark: tokens.theme.light.ink, light: tokens.theme.light.ground },
+      color: { dark: tokens.color.qrDark, light: tokens.color.qrLight },
     })
       .then((svg) => {
         if (live) setSource(`data:image/svg+xml;utf8,${encodeURIComponent(svg)}`);
@@ -299,25 +376,23 @@ function usePairingQr(userId: string, code: string) {
   return source;
 }
 
-export function PairingScreen({ userId, code }: { userId: string; code: string }) {
+export function PairingScreen({ userId, code, night }: { userId: string; code: string; night: boolean }) {
   const { lang } = useKioskState();
   const strings = stringsFor(lang);
   const source = usePairingQr(userId, code);
-  const screenClass = useScreenClass();
   return (
-    <div className={screenClass}>
-      <Aurora periodMs={tokens.breath.idleMs} />
-      {source && <img className="pairing-qr" src={source} alt="" />}
-      <div className="pairing-code">{formatPairingCode(code)}</div>
-      <div className="soft">{strings.pairingPrompt}</div>
+    <div className={`screen pairing ${screenThemeClass(night)}`}>
+      <div className="pairing-qr">{source && <img src={source} alt="" />}</div>
+      <div className="pairing-text">
+        <KazimoSymbol className="pairing-symbol" />
+        <div className="pairing-code">{formatPairingCode(code)}</div>
+        <div className="pairing-prompt">{strings.pairingPrompt}</div>
+      </div>
     </div>
   );
 }
 
-export function ScreenFor({ state }: { state: KioskState }) {
-  const { lang, weather } = useKioskState();
-  const strings = stringsFor(lang);
-
+function stateScreen(state: KioskState, strings: Strings, weather: WeatherSummary | null, night: boolean) {
   switch (state.kind) {
     case "idle":
       return (
@@ -325,32 +400,28 @@ export function ScreenFor({ state }: { state: KioskState }) {
           photo={state.photo}
           locale={strings.locale}
           activity={state.activity}
-          badgeHint={strings.badgeHint}
-          badgeOthers={strings.badgeOthers}
           weather={weather}
+          night={night}
         />
       );
     case "incoming-call":
-      return <IncomingCallScreen caller={state.caller} verb={strings.incomingCall} />;
+      return <IncomingCallScreen caller={state.caller} verb={strings.incomingCall} night={night} />;
     case "in-call":
-      return <InCallScreen />;
+      return <InCallScreen caller={state.caller} night={night} />;
     case "message":
-      return <MessageScreen from={state.from} text={state.text} photo={state.photo} />;
+      return <MessageScreen from={state.from} text={state.text} photo={state.photo} night={night} />;
     case "assistant":
-      return <AssistantScreen tree={state.tree} />;
+      return <AssistantScreen tree={state.tree} night={night} />;
     case "faces":
-      return <FacesScreen people={state.people} focused={state.focused} activity={state.activity} />;
-    case "degraded":
-      return <DegradedScreen title={strings.degradedTitle} />;
-    default:
       return (
-        <IdleScreen
-          photo={null}
-          locale={strings.locale}
-          badgeHint={strings.badgeHint}
-          badgeOthers={strings.badgeOthers}
-          weather={weather}
-        />
+        <FacesScreen people={state.people} focused={state.focused} activity={state.activity} night={night} />
       );
+    case "degraded":
+      return <DegradedScreen title={strings.degradedTitle} night={night} />;
   }
+}
+
+export function ScreenFor({ state, night }: { state: KioskState; night: boolean }) {
+  const { lang, weather } = useKioskState();
+  return stateScreen(state, stringsFor(lang), weather, night);
 }

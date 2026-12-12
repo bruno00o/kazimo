@@ -4,6 +4,7 @@ export {
   CONTROL_ADMIN_POWER_LEVEL,
   CONTROL_EVENT_TYPE,
   type ContactContent,
+  contactContentWithTint,
   contactOf,
   contactStateKeyOf,
   contactUserIdOf,
@@ -11,15 +12,18 @@ export {
   type FrameContact,
   type FrameStatusContent,
   frameStatusOf,
+  tintOfContent,
 } from "./control";
 export {
   DIAL_BAUD_RATE,
   DIAL_BUTTON_KINDS,
   DIAL_BUTTONS,
   DIAL_CAPABILITIES,
+  DIAL_HEARTBEAT_MS,
   DIAL_ICONS,
   DIAL_LABEL_MAX_LENGTH,
   DIAL_LISTEN_STATES,
+  DIAL_SILENCE_MS,
   type DialButton,
   type DialButtonKind,
   type DialCapability,
@@ -30,7 +34,9 @@ export {
   type DialLabels,
   type DialListenState,
   dialLabelsCommand,
+  dialScreenCommand,
   encodeDialCommand,
+  isDialTint,
   parseDialEvent,
 } from "./dial";
 export {
@@ -70,10 +76,22 @@ export {
   withoutRingTokens,
   withRingDevice,
 } from "./ring";
+export {
+  assignTints,
+  fallbackTint,
+  isPersonTint,
+  nextTint,
+  PERSON_TINTS,
+  type PersonTint,
+  type TintClaim,
+  type TintTones,
+  tonesOf,
+} from "./tints";
 export { type Tokens, tokens } from "./tokens";
 
 import type { A2uiIcon, A2uiNode } from "./a2ui";
 import type { DialEvent, DialLabelSet } from "./dial";
+import type { PersonTint } from "./tints";
 
 export type KioskState =
   | { kind: "idle"; photo: PhotoRef | null; activity?: ActivitySummary }
@@ -87,6 +105,7 @@ export type KioskState =
 export interface UnreadItem {
   userId: string;
   from: string;
+  tint?: PersonTint;
   kind: "text" | "photo";
   body: string | null;
   timestamp: number;
@@ -108,6 +127,7 @@ export interface Person {
   userId: string;
   displayName: string;
   avatarUrl: string | null;
+  tint: PersonTint;
 }
 
 export interface PhotoRef {
@@ -188,7 +208,8 @@ export type KioskToDaemon =
   | { type: "ring-devices"; devices: RingDevices }
   | { type: "history"; id: number; messages: HistoryMessage[] }
   | { type: "photos-result"; id: number; result: PhotosResult }
-  | { type: "dial-labels"; labels: DialLabelSet };
+  | { type: "dial-labels"; labels: DialLabelSet }
+  | { type: "dial-screen"; on: boolean };
 
 export type KioskReply = Extract<KioskToDaemon, { type: "history" } | { type: "photos-result" }>;
 

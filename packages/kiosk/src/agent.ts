@@ -65,6 +65,7 @@ export interface AgentHandle {
   sendHistory: (id: number, messages: HistoryMessage[]) => void;
   sendPhotosResult: (id: number, result: PhotosResult) => void;
   sendDialLabels: (labels: DialLabelSet) => void;
+  sendDialScreen: (on: boolean) => void;
   setCallActive: (active: boolean) => void;
   stopVoice: () => boolean;
   sendFault: (reason: string) => void;
@@ -78,6 +79,7 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
   let lastContacts: Contact[] | null = null;
   let lastRingDevices: RingDevices | null = null;
   let lastDialLabels: DialLabelSet | null = null;
+  let lastDialScreen: boolean | null = null;
 
   const voice = createVoiceSession((message) => link.send(message), startSpeech, callbacks.onVoicePlaying);
 
@@ -108,6 +110,7 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
       if (lastContacts) link.send({ type: "contacts", contacts: lastContacts });
       if (lastRingDevices) link.send({ type: "ring-devices", devices: lastRingDevices });
       if (lastDialLabels) link.send({ type: "dial-labels", labels: lastDialLabels });
+      if (lastDialScreen !== null) link.send({ type: "dial-screen", on: lastDialScreen });
     } else if (message.type === "assistant") callbacks.onAssistant(message.tree);
     else if (message.type === "weather") callbacks.onWeather(message.weather);
     else if (message.type === "presence") callbacks.onPresence(message.presence);
@@ -172,6 +175,10 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
     sendDialLabels(labels) {
       lastDialLabels = labels;
       link.send({ type: "dial-labels", labels });
+    },
+    sendDialScreen(on) {
+      lastDialScreen = on;
+      link.send({ type: "dial-screen", on });
     },
     setCallActive(active) {
       voice.setCallActive(active);

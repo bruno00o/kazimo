@@ -1,4 +1,4 @@
-export const screenThemeClass = (night: boolean) => (night ? "theme-dark" : "theme-light");
+export const screenThemeClass = (night: boolean) => (night ? "theme-night" : "theme-day");
 
 export function isNightHour(hour: number, startHour: number, endHour: number): boolean {
   if (startHour === endHour) return false;

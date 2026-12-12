@@ -45,5 +45,13 @@ export const faceMarkers = (activity: ActivitySummary | undefined, userId: strin
   unread: activity?.unread.some((item) => item.userId === userId) ?? false,
 });
 
+export type FaceMarker = "missed" | "unread";
+
+export const faceMarker = (activity: ActivitySummary | undefined, userId: string): FaceMarker | null => {
+  const markers = faceMarkers(activity, userId);
+  if (markers.missed) return "missed";
+  return markers.unread ? "unread" : null;
+};
+
 export const faceName = (chosenName: string | undefined, matrixName: string): string =>
   chosenName ?? (matrixName.trim().split(/\s+/)[0] || matrixName);

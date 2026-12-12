@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { emptyActivity, withMissed, withUnread } from "./activity";
-import { type FaceRoom, faceEntries, faceMarkers, faceName, focusAfter } from "./faces";
+import { type FaceRoom, faceEntries, faceMarker, faceMarkers, faceName, focusAfter } from "./faces";
 
 const SELF = "@kazimo:home";
 
@@ -56,6 +56,21 @@ describe("faces", () => {
     expect(faceMarkers(activity, "@rui")).toEqual({ missed: false, unread: true });
     expect(faceMarkers(activity, "@ines")).toEqual({ missed: false, unread: false });
     expect(faceMarkers(undefined, "@rui")).toEqual({ missed: false, unread: false });
+  });
+
+  test("a face carries one marker at most, the missed call first", () => {
+    const unread = withUnread(emptyActivity(), {
+      userId: "@rui",
+      from: "Rui",
+      kind: "text",
+      body: "Olá",
+      timestamp: 2,
+    });
+    expect(faceMarker(unread, "@rui")).toBe("unread");
+    expect(faceMarker(withMissed(unread, { userId: "@rui", from: "Rui", timestamp: 3 }), "@rui")).toBe(
+      "missed",
+    );
+    expect(faceMarker(emptyActivity(), "@rui")).toBeNull();
   });
 
   test("a name chosen by the family wins, otherwise the first name", () => {

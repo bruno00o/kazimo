@@ -92,6 +92,7 @@ export function KioskStateProvider({ children }: { children: ReactNode }) {
       reportRingDevices: (devices) => agent?.sendRingDevices(devices),
       reportPaired: setPaired,
       reportDialLabels: (labels) => agent?.sendDialLabels(labels),
+      reportDialScreen: (on) => agent?.sendDialScreen(on),
       announce: (announcement) => agent?.sendAnnounce(announcement),
       stopVoice: () => void agent?.stopVoice(),
       reportFault: (reason) => agent?.sendFault(reason),

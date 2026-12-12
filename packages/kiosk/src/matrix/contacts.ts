@@ -1,15 +1,23 @@
 import {
+  assignTints,
   CONTACT_EVENT_TYPE,
   CONTROL_ADMIN_POWER_LEVEL,
+  type ContactContent,
+  contactContentWithTint,
   contactOf,
   contactUserIdOf,
   type FrameContact,
   frameStatusOf,
+  type PersonTint,
+  type TintClaim,
+  tintOfContent,
 } from "@kazimo/shared";
 
 export interface ContactStateEntry {
   stateKey: string;
   content: unknown;
+  timestamp?: number;
+  previousContent?: unknown;
 }
 
 export interface RoomView {
@@ -81,3 +89,33 @@ export const displayNameOf = (
   userId: string,
   fallback: string,
 ): string => desired.get(userId)?.name ?? fallback;
+
+const byArrival = (a: ContactStateEntry, b: ContactStateEntry): number =>
+  (a.timestamp ?? 0) - (b.timestamp ?? 0) || a.stateKey.localeCompare(b.stateKey);
+
+const tintClaims = (entries: readonly ContactStateEntry[]): TintClaim[] =>
+  [...entries].sort(byArrival).flatMap((entry) => {
+    const contact = contactOf(entry.stateKey, entry.content);
+    if (!contact) return [];
+    return [
+      { userId: contact.userId, tint: contact.tint ?? null, previous: tintOfContent(entry.previousContent) },
+    ];
+  });
+
+export const contactTints = (entries: readonly ContactStateEntry[]): Map<string, PersonTint> =>
+  assignTints(tintClaims(entries));
+
+export interface TintWrite {
+  stateKey: string;
+  content: ContactContent;
+}
+
+export const tintWrites = (entries: readonly ContactStateEntry[]): TintWrite[] => {
+  const tints = contactTints(entries);
+  return entries.flatMap((entry) => {
+    const contact = contactOf(entry.stateKey, entry.content);
+    const tint = contact ? tints.get(contact.userId) : undefined;
+    if (!contact || contact.tint || !tint) return [];
+    return [{ stateKey: entry.stateKey, content: contactContentWithTint(entry.content, tint) }];
+  });
+};

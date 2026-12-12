@@ -1,4 +1,4 @@
-import type { A2uiNode, ActivitySummary, KioskState, Person } from "@kazimo/shared";
+import type { A2uiNode, ActivitySummary, KioskState, Person, PersonTint, PhotoRef } from "@kazimo/shared";
 import { tokens } from "@kazimo/shared";
 import { EarOff } from "lucide-react";
 import { StrictMode, useEffect, useMemo, useState } from "react";
@@ -21,86 +21,114 @@ for (const [name, value] of cssVars(tokens, "--kz")) {
 const IDLE: KioskState = { kind: "idle", photo: null };
 
 const ASSISTANT_FIXTURE: A2uiNode = {
+  kind: "row",
+  children: [
+    {
+      kind: "column",
+      children: [
+        { kind: "icon", name: "sun" },
+        { kind: "number", value: "18°", label: "Today" },
+        { kind: "text", text: "Sunny all day" },
+      ],
+    },
+    { kind: "divider" },
+    {
+      kind: "column",
+      children: [
+        { kind: "icon", name: "rain" },
+        { kind: "number", value: "13°", label: "Tomorrow" },
+        { kind: "text", text: "Afternoon rain" },
+      ],
+    },
+  ],
+};
+
+const RECIPE_FIXTURE: A2uiNode = {
   kind: "column",
   children: [
-    { kind: "title", text: "The weather this week" },
+    { kind: "title", text: "Rice pudding" },
     {
       kind: "row",
       children: [
         {
-          kind: "card",
+          kind: "column",
           children: [
-            { kind: "icon", name: "sun" },
-            { kind: "number", value: "23", label: "today" },
-            { kind: "text", text: "sunny all day" },
+            { kind: "step", index: 1, text: "Cook the rice in salted water" },
+            { kind: "step", index: 2, text: "Add the milk and the lemon peel" },
+            { kind: "step", index: 3, text: "Stir over a low heat, 30 minutes" },
           ],
         },
         {
-          kind: "card",
+          kind: "column",
           children: [
-            { kind: "icon", name: "rain" },
-            { kind: "number", value: "17", label: "tomorrow" },
-            { kind: "text", text: "light rain" },
+            { kind: "step", index: 4, text: "Take out the peel, add the sugar" },
+            { kind: "step", index: 5, text: "Off the heat, add the egg yolks" },
+            { kind: "step", index: 6, text: "Dust with cinnamon" },
           ],
         },
       ],
     },
-    { kind: "divider" },
-    { kind: "step", index: 1, text: "Take the umbrella" },
-    { kind: "step", index: 2, text: "Leave before ten" },
-    { kind: "list", items: ["Monday market", "Tuesday visit", "Sunday lunch"] },
   ],
 };
 
-const FACES_FIXTURE: Person[] = [
-  { userId: "@rui", displayName: "Rui", avatarUrl: null },
-  { userId: "@maria", displayName: "Maria", avatarUrl: null },
-  { userId: "@ines", displayName: "Inês", avatarUrl: null },
-  { userId: "@tiago", displayName: "Tiago", avatarUrl: null },
-];
+const fixturePerson = (displayName: string, tint: PersonTint): Person => ({
+  userId: `@${displayName.toLowerCase().replace(/[^a-z]/g, "")}`,
+  displayName,
+  avatarUrl: null,
+  tint,
+});
+
+const INES = fixturePerson("Inês", "petroleo");
+const RUI = fixturePerson("Rui", "ambar");
+const MARIA = fixturePerson("Maria do Carmo", "violeta");
+const TIAGO = fixturePerson("Tiago", "mimosa");
+const JOAO = fixturePerson("João", "tijolo");
+const ANA = fixturePerson("Ana", "cortica");
+
+const FACES_FIXTURE: Person[] = [INES, RUI, MARIA, TIAGO, JOAO, ANA];
+const FACES_FIXTURE_FOCUS = 1;
 
 const FACES_ACTIVITY: ActivitySummary = {
-  unread: [{ userId: "@rui", from: "Rui", kind: "text", body: "Bom dia!", timestamp: 0 }],
-  missed: [{ userId: "@maria", from: "Maria", timestamp: 0 }],
+  unread: [
+    { userId: INES.userId, from: INES.displayName, tint: INES.tint, kind: "text", body: "Olá", timestamp: 0 },
+  ],
+  missed: [{ userId: RUI.userId, from: RUI.displayName, timestamp: 0 }],
   ringing: null,
 };
 
-const FORCED: Record<string, KioskState> = {
-  idle: IDLE,
-  badge: {
-    kind: "idle",
-    photo: null,
-    activity: {
-      unread: [
-        { userId: "@rui", from: "Rui", kind: "text", body: "Bom dia!", timestamp: 0 },
-        { userId: "@rui", from: "Rui", kind: "photo", body: null, timestamp: 0 },
-      ],
-      missed: [{ userId: "@maria", from: "Maria", timestamp: 0 }],
-      ringing: null,
-    },
-  },
-  incoming: {
-    kind: "incoming-call",
-    caller: { userId: "@demo", displayName: "Anna", avatarUrl: null },
-  },
-  call: { kind: "in-call", caller: { userId: "@demo", displayName: "Anna", avatarUrl: null } },
-  message: {
-    kind: "message",
-    from: { userId: "@demo", displayName: "Anna", avatarUrl: null },
-    text: "Thinking of you, see you Sunday!",
-  },
-  degraded: { kind: "degraded" },
-  faces: { kind: "faces", people: FACES_FIXTURE, focused: 0, activity: FACES_ACTIVITY },
-  assistant: { kind: "assistant", tree: ASSISTANT_FIXTURE },
+const CHIP_ACTIVITY: ActivitySummary = {
+  unread: [
+    { userId: INES.userId, from: INES.displayName, tint: INES.tint, kind: "text", body: "Olá", timestamp: 0 },
+  ],
+  missed: [],
+  ringing: null,
 };
 
-const forced = new URLSearchParams(location.search).get("state");
+const params = new URLSearchParams(location.search);
+const forced = params.get("state");
+const fixturePhoto: PhotoRef | null = params.get("photo")
+  ? { url: params.get("photo") ?? "", caption: params.get("caption"), sender: INES.userId, timestamp: 0 }
+  : null;
+
+const FORCED: Record<string, KioskState> = {
+  idle: { kind: "idle", photo: fixturePhoto, activity: CHIP_ACTIVITY },
+  night: { kind: "idle", photo: fixturePhoto, activity: CHIP_ACTIVITY },
+  incoming: { kind: "incoming-call", caller: MARIA },
+  call: { kind: "in-call", caller: TIAGO },
+  message: fixturePhoto
+    ? { kind: "message", from: INES, photo: fixturePhoto }
+    : { kind: "message", from: RUI, text: "I'll come round for dinner tonight." },
+  degraded: { kind: "degraded" },
+  faces: { kind: "faces", people: FACES_FIXTURE, focused: FACES_FIXTURE_FOCUS, activity: FACES_ACTIVITY },
+  assistant: { kind: "assistant", tree: ASSISTANT_FIXTURE },
+  recipe: { kind: "assistant", tree: RECIPE_FIXTURE },
+};
 
 const PAIRING_FIXTURE = { userId: "@kazimo:example.org", code: "K7M2QRVX" };
 
 const MAX_LAYERS = 3;
 
-function FadeStack({ state }: { state: KioskState }) {
+function FadeStack({ state, night }: { state: KioskState; night: boolean }) {
   const [layers, setLayers] = useState([{ key: 0, state }]);
 
   useEffect(() => {
@@ -119,7 +147,7 @@ function FadeStack({ state }: { state: KioskState }) {
     <>
       {layers.map((layer) => (
         <div key={layer.key} className="layer">
-          <ScreenFor state={layer.state} />
+          <ScreenFor state={layer.state} night={night} />
         </div>
       ))}
     </>
@@ -155,11 +183,7 @@ function GalleryScreen() {
 
   if (!entries) return null;
   if (entries.length === 0) {
-    return (
-      <div className="screen theme-light">
-        <div className="soft">No bench results. Run: bun packages/kazimod/bench/run.ts</div>
-      </div>
-    );
+    return <div className="dev-note">No bench results. Run: bun packages/kazimod/bench/run.ts</div>;
   }
   const at = ((index % entries.length) + entries.length) % entries.length;
   const entry = entries[at];
@@ -167,13 +191,11 @@ function GalleryScreen() {
   return (
     <>
       {entry.tree ? (
-        <AssistantScreen tree={entry.tree} />
+        <AssistantScreen tree={entry.tree} night={false} />
       ) : (
-        <div className="screen theme-light">
-          <div className="soft">{entry.speech || "(no tree, no speech)"}</div>
-        </div>
+        <div className="dev-note">{entry.speech || "(no tree, no speech)"}</div>
       )}
-      <div className="hint">{`${at + 1}/${entries.length} | ${entry.question} | ${entry.ms}ms`}</div>
+      <div className="dev-hint">{`${at + 1}/${entries.length} | ${entry.question} | ${entry.ms}ms`}</div>
     </>
   );
 }
@@ -186,8 +208,8 @@ function NoisyOverlay() {
   );
 }
 
-function useFixtureFocus(enabled: boolean, count: number) {
-  const [focused, setFocused] = useState(0);
+function useFixtureFocus(enabled: boolean, count: number, initial: number) {
+  const [focused, setFocused] = useState(initial);
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -205,18 +227,19 @@ const withFixtureFocus = (state: KioskState, focused: number): KioskState =>
 
 function App() {
   const { state, night, presence, noisy, config, paired } = useKioskState();
-  const fixtureFocus = useFixtureFocus(forced === "faces", FACES_FIXTURE.length);
+  const fixtureFocus = useFixtureFocus(forced === "faces", FACES_FIXTURE.length, FACES_FIXTURE_FOCUS);
   const fixture = useMemo(() => withFixtureFocus(FORCED[forced ?? ""] ?? IDLE, fixtureFocus), [fixtureFocus]);
   if (forced === "gallery") return <GalleryScreen />;
   if (forced === "pairing")
-    return <PairingScreen userId={PAIRING_FIXTURE.userId} code={PAIRING_FIXTURE.code} />;
+    return <PairingScreen userId={PAIRING_FIXTURE.userId} code={PAIRING_FIXTURE.code} night={night} />;
   if (config?.pairing && paired === false)
-    return <PairingScreen userId={config.userId} code={config.pairing.code} />;
+    return <PairingScreen userId={config.userId} code={config.pairing.code} night={night} />;
   const shown = forced ? (state.kind === "assistant" ? state : fixture) : state;
-  const veiled = shown.kind === "idle" && screenAsleep(night, presence);
+  const nightShown = night || forced === "night";
+  const veiled = shown.kind === "idle" && forced !== "night" && screenAsleep(night, presence);
   return (
     <>
-      <FadeStack state={shown} />
+      <FadeStack state={shown} night={nightShown} />
       {noisy && <NoisyOverlay />}
       <div className={veiled ? "night-veil veiled" : "night-veil"} />
     </>

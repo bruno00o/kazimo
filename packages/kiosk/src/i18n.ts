@@ -2,8 +2,6 @@ export interface Strings {
   locale: string;
   incomingCall: string;
   degradedTitle: string;
-  badgeHint: string;
-  badgeOthers: string;
   pairingPrompt: string;
   dialAnswer: string;
   dialDecline: string;
@@ -13,15 +11,13 @@ export interface Strings {
   dialBack: string;
   dialStop: string;
   dialShowMessage: string;
-  dialNextMessage: string;
+  dialNext: string;
 }
 
 const en: Strings = {
   locale: "en-GB",
-  incomingCall: "is calling…",
+  incomingCall: "is calling",
   degradedTitle: "I can't connect right now.",
-  badgeHint: "Ask Kazimo to read them",
-  badgeOthers: "and others",
   pairingPrompt: "Scan this code with the Kazimo app",
   dialAnswer: "Answer",
   dialDecline: "Decline",
@@ -31,16 +27,14 @@ const en: Strings = {
   dialBack: "Back",
   dialStop: "Stop",
   dialShowMessage: "Show message",
-  dialNextMessage: "Next message",
+  dialNext: "Next",
 };
 
 const fr: Strings = {
   locale: "fr-FR",
-  incomingCall: "t'appelle…",
+  incomingCall: "t'appelle",
   degradedTitle: "Je n'arrive pas à me connecter.",
-  badgeHint: "Demande à Kazimo de les lire",
-  badgeOthers: "et d'autres",
-  pairingPrompt: "Scannez ce code avec l'application Kazimo",
+  pairingPrompt: "Scanne ce code avec l'application Kazimo",
   dialAnswer: "Décrocher",
   dialDecline: "Refuser",
   dialHangUp: "Raccrocher",
@@ -49,15 +43,13 @@ const fr: Strings = {
   dialBack: "Retour",
   dialStop: "Arrêter",
   dialShowMessage: "Voir le message",
-  dialNextMessage: "Message suivant",
+  dialNext: "Suivant",
 };
 
 const ptPT: Strings = {
   locale: "pt-PT",
-  incomingCall: "está a ligar…",
+  incomingCall: "está a ligar",
   degradedTitle: "Não consigo ligar-me.",
-  badgeHint: "Pede ao Kazimo para os ler",
-  badgeOthers: "e outros",
   pairingPrompt: "Digitaliza este código com a aplicação Kazimo",
   dialAnswer: "Atender",
   dialDecline: "Recusar",
@@ -67,15 +59,13 @@ const ptPT: Strings = {
   dialBack: "Voltar",
   dialStop: "Parar",
   dialShowMessage: "Ver mensagem",
-  dialNextMessage: "Mensagem seguinte",
+  dialNext: "Seguinte",
 };
 
 const es: Strings = {
   locale: "es-ES",
-  incomingCall: "te está llamando…",
+  incomingCall: "te está llamando",
   degradedTitle: "No consigo conectarme.",
-  badgeHint: "Pídele a Kazimo que los lea",
-  badgeOthers: "y otros",
   pairingPrompt: "Escanea este código con la aplicación Kazimo",
   dialAnswer: "Contestar",
   dialDecline: "Rechazar",
@@ -85,7 +75,7 @@ const es: Strings = {
   dialBack: "Volver",
   dialStop: "Detener",
   dialShowMessage: "Ver mensaje",
-  dialNextMessage: "Siguiente mensaje",
+  dialNext: "Siguiente",
 };
 
 const byLang: Record<string, Strings> = { en, fr, es, pt: ptPT, "pt-PT": ptPT };

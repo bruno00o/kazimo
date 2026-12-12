@@ -3,12 +3,14 @@ import { CONTACT_EVENT_TYPE, CONTROL_ADMIN_POWER_LEVEL, contactStateKeyOf } from
 import {
   adminPresent,
   contactsToProvision,
+  contactTints,
   desiredContacts,
   directRoomsByPeer,
   displayNameOf,
   removedContacts,
   repairedPowerLevels,
   statusNeedsUpdate,
+  tintWrites,
 } from "./contacts";
 
 const FRAME = "@kazimo:example.org";
@@ -162,5 +164,53 @@ describe("statusNeedsUpdate", () => {
     expect(statusNeedsUpdate(undefined, false)).toBe(false);
     expect(statusNeedsUpdate({}, false)).toBe(false);
     expect(statusNeedsUpdate("hasAdmin", false)).toBe(false);
+  });
+});
+
+describe("contact tints", () => {
+  const ANA = "@ana:example.org";
+
+  test("a contact without a tint is given the first free one, written back with its name", () => {
+    const entries = [
+      { stateKey: contactStateKeyOf(MARIA), content: { name: "Maria", tint: "petroleo" }, timestamp: 1 },
+      { stateKey: contactStateKeyOf(JOAO), content: { name: "João" }, timestamp: 2 },
+    ];
+    expect(tintWrites(entries)).toEqual([
+      { stateKey: contactStateKeyOf(JOAO), content: { name: "João", tint: "ambar" } },
+    ]);
+    expect(contactTints(entries).get(JOAO)).toBe("ambar");
+  });
+
+  test("removed contacts free their tint and the others keep theirs", () => {
+    const entries = [
+      { stateKey: contactStateKeyOf(MARIA), content: {}, timestamp: 1 },
+      { stateKey: contactStateKeyOf(JOAO), content: { name: "João", tint: "ambar" }, timestamp: 2 },
+      { stateKey: contactStateKeyOf(ANA), content: { name: "Ana" }, timestamp: 3 },
+    ];
+    const tints = contactTints(entries);
+    expect(tints.get(JOAO)).toBe("ambar");
+    expect(tints.get(ANA)).toBe("petroleo");
+    expect(tints.has(MARIA)).toBe(false);
+  });
+
+  test("a rename that dropped the tint gets the previous one back", () => {
+    const entries = [
+      {
+        stateKey: contactStateKeyOf(MARIA),
+        content: { name: "Mãe" },
+        previousContent: { name: "Maria", tint: "violeta" },
+        timestamp: 4,
+      },
+    ];
+    expect(tintWrites(entries)).toEqual([
+      { stateKey: contactStateKeyOf(MARIA), content: { name: "Mãe", tint: "violeta" } },
+    ]);
+  });
+
+  test("an unknown tint name counts as missing", () => {
+    const entries = [{ stateKey: contactStateKeyOf(MARIA), content: { name: "Maria", tint: "indigo" } }];
+    expect(tintWrites(entries)).toEqual([
+      { stateKey: contactStateKeyOf(MARIA), content: { name: "Maria", tint: "petroleo" } },
+    ]);
   });
 });

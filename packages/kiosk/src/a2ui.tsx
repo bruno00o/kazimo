@@ -1,34 +1,6 @@
 import type { A2uiIcon, A2uiNode } from "@kazimo/shared";
-import {
-  CalendarDays,
-  Cloud,
-  CloudFog,
-  CloudLightning,
-  CloudRain,
-  CloudSnow,
-  MessageSquare,
-  Moon,
-  Music,
-  Phone,
-  Sun,
-  Wind,
-} from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-
-export const ICONS: Record<A2uiIcon, typeof Sun> = {
-  sun: Sun,
-  cloud: Cloud,
-  rain: CloudRain,
-  snow: CloudSnow,
-  fog: CloudFog,
-  storm: CloudLightning,
-  wind: Wind,
-  moon: Moon,
-  phone: Phone,
-  message: MessageSquare,
-  calendar: CalendarDays,
-  music: Music,
-};
+import { type CSSProperties, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ICONS } from "./icons";
 
 const MAX_CONTAINER_DEPTH = 3;
 const MAX_ROW_CHILDREN = 2;
@@ -94,23 +66,58 @@ export function pruneTree(tree: A2uiNode): A2uiNode | null {
   return depthPruned ? capLeaves(depthPruned, { left: MAX_LEAVES }) : null;
 }
 
-function NodeView({ node, depth }: { node: A2uiNode; depth: number }) {
-  const at = (name: string) => `a2ui-${name} a2ui-d${Math.min(depth, MAX_CONTAINER_DEPTH)}`;
+const FIT_STEPS = [1, 0.96, 0.92, 0.88, 0.846];
+
+type Leaf = Exclude<A2uiNode, Container>;
+
+type Part =
+  | { kind: "node"; node: A2uiNode }
+  | {
+      kind: "figure";
+      icon: Extract<A2uiNode, { kind: "icon" }>;
+      number: Extract<A2uiNode, { kind: "number" }>;
+    };
+
+const partsOf = (children: A2uiNode[]): Part[] => {
+  const parts: Part[] = [];
+  for (const child of children) {
+    const last = parts[parts.length - 1];
+    if (child.kind === "number" && last?.kind === "node" && last.node.kind === "icon") {
+      parts[parts.length - 1] = { kind: "figure", icon: last.node, number: child };
+    } else if (child.kind !== "divider") {
+      parts.push({ kind: "node", node: child });
+    }
+  }
+  return parts;
+};
+
+const partKey = (part: Part, index: number) =>
+  `${part.kind === "figure" ? "figure" : part.node.kind}-${index}`;
+
+function NumberView({ node, icon }: { node: Extract<A2uiNode, { kind: "number" }>; icon?: A2uiIcon }) {
+  const Icon = icon ? ICONS[icon] : null;
+  return (
+    <div className="a2ui-number">
+      {node.label && <span className="a2ui-number-label">{node.label}</span>}
+      <span className="a2ui-number-line">
+        {Icon && <Icon className="a2ui-number-icon" />}
+        <span className="a2ui-number-value">{node.value}</span>
+      </span>
+    </div>
+  );
+}
+
+function LeafView({ node }: { node: Leaf }) {
   switch (node.kind) {
     case "title":
-      return <div className={at("title")}>{node.text}</div>;
+      return <div className="a2ui-title">{node.text}</div>;
     case "text":
-      return <div className={at("text")}>{node.text}</div>;
+      return <div className="a2ui-text">{node.text}</div>;
     case "number":
-      return (
-        <div className={at("number")}>
-          <span className="a2ui-number-value">{node.value}</span>
-          {node.label && <span className="a2ui-number-label">{node.label}</span>}
-        </div>
-      );
+      return <NumberView node={node} />;
     case "image":
       return (
-        <figure className={at("image")}>
+        <figure className="a2ui-image">
           <img src={node.url} alt="" />
           {node.caption && <figcaption>{node.caption}</figcaption>}
         </figure>
@@ -118,14 +125,14 @@ function NodeView({ node, depth }: { node: A2uiNode; depth: number }) {
     case "icon": {
       const Icon = ICONS[node.name];
       return (
-        <div className={at("icon")}>
-          <Icon strokeWidth={2.25} />
+        <div className="a2ui-icon">
+          <Icon />
         </div>
       );
     }
     case "list":
       return (
-        <ul className={at("list")}>
+        <ul className="a2ui-list">
           {withKeys(node.items).map(([key, item]) => (
             <li key={key}>{item}</li>
           ))}
@@ -133,47 +140,106 @@ function NodeView({ node, depth }: { node: A2uiNode; depth: number }) {
       );
     case "step":
       return (
-        <div className={at("step")}>
+        <div className="a2ui-step">
           <span className="a2ui-step-index">{node.index}</span>
-          <span>{node.text}</span>
+          <span className="a2ui-step-text">{node.text}</span>
         </div>
       );
     case "divider":
-      return <div className={at("divider")} />;
-    case "card":
-    case "row":
-    case "column":
-      return (
-        <div className={at(node.kind)}>
-          {withKeys(node.children).map(([key, child]) => (
-            <NodeView key={key} node={child} depth={depth + 1} />
-          ))}
+      return null;
+  }
+}
+
+function PartView({ part, depth }: { part: Part; depth: number }) {
+  if (part.kind === "figure") return <NumberView node={part.number} icon={part.icon.name} />;
+  return <NodeView node={part.node} depth={depth} />;
+}
+
+function PartsView({ children, depth }: { children: A2uiNode[]; depth: number }) {
+  return (
+    <>
+      {partsOf(children).map((part, index) => (
+        <PartView key={partKey(part, index)} part={part} depth={depth} />
+      ))}
+    </>
+  );
+}
+
+function RowView({ children, depth }: { children: A2uiNode[]; depth: number }) {
+  const parts = partsOf(children);
+  return (
+    <div className={`a2ui-row a2ui-row-${parts.length}`}>
+      {parts.map((part, index) => (
+        <div key={partKey(part, index)} className="a2ui-cell">
+          {index > 0 && <div className="a2ui-divider" />}
+          <PartView part={part} depth={depth} />
         </div>
-      );
+      ))}
+    </div>
+  );
+}
+
+function StackView({ node, depth }: { node: Extract<A2uiNode, { kind: "card" | "column" }>; depth: number }) {
+  const [first, ...rest] = node.children;
+  if (depth === 0 && first?.kind === "title" && rest.length > 0) {
+    return (
+      <div className="a2ui-stack a2ui-top">
+        <LeafView node={first} />
+        <div className="a2ui-body">
+          <PartsView depth={depth + 1}>{rest}</PartsView>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className={depth === 0 ? "a2ui-stack a2ui-top a2ui-centred" : "a2ui-stack"}>
+      <PartsView depth={depth + 1}>{node.children}</PartsView>
+    </div>
+  );
+}
+
+function NodeView({ node, depth }: { node: A2uiNode; depth: number }) {
+  switch (node.kind) {
+    case "row":
+      return <RowView depth={depth + 1}>{node.children}</RowView>;
+    case "card":
+    case "column":
+      return <StackView node={node} depth={depth} />;
+    default:
+      return <LeafView node={node} />;
   }
 }
 
 export function A2uiView({ tree }: { tree: A2uiNode }) {
   const depthPruned = useMemo(() => pruneDepth(tree, 0), [tree]);
+  const [fit, setFit] = useState(0);
   const [budget, setBudget] = useState(MAX_LEAVES);
   const rootRef = useRef<HTMLDivElement>(null);
   const shownTree = useRef(tree);
 
   if (shownTree.current !== tree) {
     shownTree.current = tree;
+    setFit(0);
     setBudget(MAX_LEAVES);
   }
 
   useLayoutEffect(() => {
     const root = rootRef.current;
-    if (root && root.scrollHeight > root.clientHeight + 1 && budget > 1) setBudget(budget - 1);
+    if (!root || root.scrollHeight <= root.clientHeight + 1) return;
+    if (fit < FIT_STEPS.length - 1) setFit(fit + 1);
+    else if (budget > 1) setBudget(budget - 1);
   });
 
   if (!depthPruned) return null;
   const fitted = capLeaves(depthPruned, { left: budget });
   if (!fitted) return null;
+  const style = { "--fit": FIT_STEPS[fit] } as CSSProperties;
   return (
-    <div className="a2ui-root" ref={rootRef}>
+    <div
+      className={isContainer(fitted) ? "a2ui-root" : "a2ui-root a2ui-root-leaf"}
+      ref={rootRef}
+      style={style}
+    >
       <NodeView node={fitted} depth={0} />
     </div>
   );

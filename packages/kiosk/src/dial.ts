@@ -5,6 +5,8 @@ import {
   type DialLabelSet,
   type DialLabels,
   type KioskState,
+  type Person,
+  tonesOf,
 } from "@kazimo/shared";
 import type { Strings } from "./i18n";
 
@@ -75,9 +77,12 @@ interface DialScreen {
   magenta: DialAction | null;
   title: string | null;
   position: { at: number; of: number } | null;
+  tint: string | null;
 }
 
-const BLANK: DialScreen = { green: null, magenta: null, title: null, position: null };
+const BLANK: DialScreen = { green: null, magenta: null, title: null, position: null, tint: null };
+
+const dialTintOf = (person: Person): string => tonesOf(person.tint).light;
 
 const fitted = (label: string) => [...label].slice(0, DIAL_LABEL_MAX_LENGTH).join("");
 
@@ -90,16 +95,19 @@ const screenOf = ({ state, unread }: DialLabelContext, strings: Strings, titled:
         green: { label: strings.dialAnswer, icon: "call" },
         magenta: { label: strings.dialDecline, icon: "hangup" },
         title: state.caller.displayName,
+        tint: dialTintOf(state.caller),
       };
     case "in-call":
       return {
         ...BLANK,
         magenta: { label: strings.dialHangUp, icon: "hangup" },
         title: state.caller.displayName,
+        tint: dialTintOf(state.caller),
       };
     case "faces": {
-      const name = state.people[state.focused]?.displayName;
-      if (!name) return { ...BLANK, magenta: back };
+      const focused = state.people[state.focused];
+      const name = focused?.displayName;
+      if (!focused || !name) return { ...BLANK, magenta: back };
       return {
         green: {
           label: titled ? strings.dialCallShort : strings.dialCall.replace("{name}", name),
@@ -108,6 +116,7 @@ const screenOf = ({ state, unread }: DialLabelContext, strings: Strings, titled:
         magenta: back,
         title: name,
         position: { at: state.focused + 1, of: state.people.length },
+        tint: dialTintOf(focused),
       };
     }
     case "idle":
@@ -115,7 +124,7 @@ const screenOf = ({ state, unread }: DialLabelContext, strings: Strings, titled:
     case "message":
       return {
         ...BLANK,
-        green: unread > 0 ? { label: strings.dialNextMessage, icon: "next" } : null,
+        green: unread > 0 ? { label: strings.dialNext, icon: "next" } : null,
         magenta: back,
       };
     default:
@@ -140,6 +149,7 @@ const richLabels = (screen: DialScreen): DialLabels => ({
   ...screen.position,
   ...(screen.green ? { gi: screen.green.icon } : {}),
   ...(screen.magenta ? { mi: screen.magenta.icon } : {}),
+  ...(screen.title && screen.tint ? { tint: screen.tint } : {}),
 });
 
 export const dialLabelsFor = (context: DialLabelContext, strings: Strings): DialLabelSet => ({
