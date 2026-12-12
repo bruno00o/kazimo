@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name         = "MatrixRustSdkFFI"
-  s.version      = "0.9.1"
+  s.version      = "0.10.2"
   s.summary      = "Vendored matrix-rust-sdk FFI static xcframework for extension targets"
   s.homepage     = "https://github.com/unomed-dev/react-native-matrix-sdk"
   s.license      = { :type => "Apache-2.0" }

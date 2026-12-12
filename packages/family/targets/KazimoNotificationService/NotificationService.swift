@@ -54,6 +54,20 @@ private struct PushTarget {
   }
 }
 
+private final class FixedSessionDelegate: ClientSessionDelegate {
+  private let session: Session
+
+  init(session: Session) {
+    self.session = session
+  }
+
+  func retrieveSessionFromKeychain(userId: String) throws -> Session {
+    session
+  }
+
+  func saveSessionInKeychain(session: Session) {}
+}
+
 final class NotificationService: UNNotificationServiceExtension {
   private static let processHolderName = "notification-service"
   private static let payloadKey = "body"
@@ -103,26 +117,26 @@ final class NotificationService: UNNotificationServiceExtension {
     credentials: NotificationCredentials,
     target: PushTarget
   ) async throws -> NotificationStatus {
+    let session = Session(
+      accessToken: credentials.accessToken,
+      refreshToken: nil,
+      userId: credentials.userId,
+      deviceId: credentials.deviceId,
+      homeserverUrl: credentials.homeserver,
+      oauthData: nil,
+      slidingSyncVersion: .native
+    )
     let opened = try await ClientBuilder()
       .homeserverUrl(url: credentials.homeserver)
       .sessionPaths(dataPath: credentials.dataPath, cachePath: credentials.cachePath)
-      .crossProcessStoreLocksHolderName(holderName: Self.processHolderName)
+      .crossProcessLockConfig(crossProcessLockConfig: .multiProcess(holderName: Self.processHolderName))
       .slidingSyncVersionBuilder(versionBuilder: .native)
       .backupDownloadStrategy(backupDownloadStrategy: .afterDecryptionFailure)
       .systemIsMemoryConstrained()
+      .setSessionDelegate(sessionDelegate: FixedSessionDelegate(session: session))
       .build()
     client = opened
-    try await opened.restoreSession(
-      session: Session(
-        accessToken: credentials.accessToken,
-        refreshToken: nil,
-        userId: credentials.userId,
-        deviceId: credentials.deviceId,
-        homeserverUrl: credentials.homeserver,
-        oidcData: nil,
-        slidingSyncVersion: .native
-      )
-    )
+    try await opened.restoreSession(session: session)
     let reader = try await opened.notificationClient(processSetup: .multipleProcesses)
     notifications = reader
     return try await reader.getNotification(roomId: target.roomId, eventId: target.eventId)
@@ -155,8 +169,8 @@ final class NotificationService: UNNotificationServiceExtension {
 
   private func body(of event: NotificationEvent) -> String? {
     guard case .timeline(let timeline) = event else { return labels?.messageLabel }
-    guard let eventType = try? timeline.eventType() else { return labels?.messageLabel }
-    guard case .messageLike(let messageLike) = eventType else { return labels?.messageLabel }
+    guard let content = try? timeline.content() else { return labels?.messageLabel }
+    guard case .messageLike(let messageLike) = content else { return labels?.messageLabel }
     guard case .roomMessage(let messageType, _) = messageLike else { return labels?.messageLabel }
     switch messageType {
     case .text(let text): return text.body

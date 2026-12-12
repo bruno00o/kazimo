@@ -1,26 +1,33 @@
 import type {
   ClientLike,
-  EventTimelineItem,
+  LatestEventValue,
   RoomInfo,
   RoomLike,
   SyncServiceLike,
   TaskHandleLike,
+  TimelineItemContent,
 } from "@unomed/react-native-matrix-sdk";
 import { UNAUTHORIZED, UnauthorizedError } from "./http";
 import type { MatrixHandle } from "./matrix";
+import { senderNameOf } from "./timeline";
 
 export type Identity = {
   userId: string;
   deviceId: string;
 };
 
+type ConversationMember = { userId: string; name: string };
+
+type PreviewAuthor = { mine: boolean; name: string };
+
 export type Conversation = {
   id: string;
   name: string;
   kind: "person" | "group";
   otherUserId: string | null;
+  members: ConversationMember[];
   avatarUrl: string | null;
-  preview: { kind: "text"; body: string } | { kind: "photo" } | null;
+  preview: (({ kind: "text"; body: string } | { kind: "photo" }) & { author: PreviewAuthor }) | null;
   lastActive: number;
   unread: number;
   muted: boolean;
@@ -64,22 +71,45 @@ export const setDeviceName = async (
 
 export const endSession = (handle: MatrixHandle): Promise<void> => handle.stop();
 
-const previewOf = (module: Sdk, item: EventTimelineItem | undefined): Conversation["preview"] => {
-  const content = item?.content;
-  if (!content || content.tag !== module.TimelineItemContent_Tags.MsgLike) return null;
+type LatestSummary = { timestamp: number; content: TimelineItemContent | null; author: PreviewAuthor };
+
+const OWN_AUTHOR: PreviewAuthor = { mine: true, name: "" };
+
+const summaryOf = (module: Sdk, latest: LatestEventValue | undefined): LatestSummary | null => {
+  if (!latest) return null;
+  switch (latest.tag) {
+    case module.LatestEventValue_Tags.Remote:
+      return {
+        timestamp: Number(latest.inner.timestamp),
+        content: latest.inner.content,
+        author: { mine: latest.inner.isOwn, name: senderNameOf(latest.inner.sender, latest.inner.profile) },
+      };
+    case module.LatestEventValue_Tags.Local:
+      return { timestamp: Number(latest.inner.timestamp), content: latest.inner.content, author: OWN_AUTHOR };
+    case module.LatestEventValue_Tags.RemoteInvite:
+      return { timestamp: Number(latest.inner.timestamp), content: null, author: OWN_AUTHOR };
+    default:
+      return null;
+  }
+};
+
+const previewOf = (module: Sdk, summary: LatestSummary | null): Conversation["preview"] => {
+  const content = summary?.content;
+  if (!summary || !content || content.tag !== module.TimelineItemContent_Tags.MsgLike) return null;
   const kind = content.inner.content.kind;
   if (kind.tag !== module.MsgLikeKind_Tags.Message) return null;
   const message = kind.inner.content;
-  if (message.msgType.tag === module.MessageType_Tags.Image) return { kind: "photo" };
-  return { kind: "text", body: message.body };
+  if (message.msgType.tag === module.MessageType_Tags.Image) return { kind: "photo", author: summary.author };
+  return { kind: "text", body: message.body, author: summary.author };
 };
 
 const conversationOf = (
   module: Sdk,
   info: RoomInfo,
-  latest: EventTimelineItem | undefined,
+  latest: LatestEventValue | undefined,
   me: string,
 ): Conversation => {
+  const summary = summaryOf(module, latest);
   const others = info.heroes.filter((hero) => hero.userId !== me);
   const isPerson = info.activeMembersCount < GROUP_THRESHOLD;
   const other = isPerson ? others[0] : undefined;
@@ -88,9 +118,10 @@ const conversationOf = (
     name: other?.displayName ?? info.displayName ?? info.id,
     kind: isPerson ? "person" : "group",
     otherUserId: other?.userId ?? null,
+    members: others.map((hero) => ({ userId: hero.userId, name: hero.displayName ?? hero.userId })),
     avatarUrl: other?.avatarUrl ?? info.avatarUrl ?? null,
-    preview: previewOf(module, latest),
-    lastActive: latest ? Number(latest.timestamp) : 0,
+    preview: previewOf(module, summary),
+    lastActive: summary?.timestamp ?? 0,
     unread: Number(info.numUnreadNotifications),
     muted: info.cachedUserDefinedNotificationMode === module.RoomNotificationMode.Mute,
     encrypted: info.encryptionState === module.EncryptionState.Encrypted,
@@ -160,7 +191,7 @@ export const subscribeConversations = async (
   };
 
   const rooms = await sync.roomListService().allRooms();
-  const adapters = rooms.entriesWithDynamicAdaptersWith(ENTRIES_PAGE_SIZE, true, {
+  const adapters = rooms.entriesWithDynamicAdapters(ENTRIES_PAGE_SIZE, {
     onUpdate: () => {
       watchRooms();
       schedule();
@@ -209,3 +240,16 @@ export const setRoomMuted = async (client: ClientLike, roomId: string, muted: bo
 export const leaveConversation = async (client: ClientLike, roomId: string): Promise<void> => {
   await client.getRoom(roomId)?.leave();
 };
+
+export const watchConnectivity = async (
+  sync: SyncServiceLike,
+  onChange: (offline: boolean) => void,
+): Promise<() => void> => {
+  const module = await sdk();
+  const handle = sync.state({
+    onUpdate: (state) => onChange(state === module.SyncServiceState.Offline),
+  });
+  return () => handle.cancel();
+};
+
+export const reconnect = (sync: SyncServiceLike): Promise<void> => sync.start();

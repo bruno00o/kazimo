@@ -131,6 +131,7 @@ export const createDirect = async (client: ClientLike, userId: string): Promise<
   const roomId = await client.createRoom({
     isDirect: true,
     isEncrypted: true,
+    isSpace: false,
     visibility: new RoomVisibility.Private(),
     preset: RoomPreset.TrustedPrivateChat,
     invite: [userId],
@@ -188,6 +189,7 @@ export const createGroup = async (
     name,
     isDirect: false,
     isEncrypted: true,
+    isSpace: false,
     visibility: new RoomVisibility.Private(),
     preset: RoomPreset.PrivateChat,
     invite: [...memberIds],

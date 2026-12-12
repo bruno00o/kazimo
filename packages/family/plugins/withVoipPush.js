@@ -6,8 +6,8 @@ const BACKGROUND_MODES = ["audio", "voip"];
 const HEADER_SEARCH_PATH = `"$(SRCROOT)/../node_modules/react-native-voip-push-notification/ios/RNVoipPushNotification"`;
 const BRIDGING_IMPORTS = ['#import "RNVoipPushNotificationManager.h"', '#import "RNCallKeep.h"'];
 const PUSHKIT_IMPORT = "import PushKit";
-const CLASS_HEAD = "class AppDelegate: ExpoAppDelegate {";
-const CONFORMING_CLASS_HEAD = "class AppDelegate: ExpoAppDelegate, PKPushRegistryDelegate {";
+const CLASS_HEAD = /class AppDelegate: ExpoAppDelegate((?:, \w+)*) \{/;
+const PUSH_DELEGATE = "PKPushRegistryDelegate";
 const LAUNCH_ANCHOR = "    let delegate = ReactNativeDelegate()";
 const VOIP_REGISTRATION = "    RNVoipPushNotificationManager.voipRegistration()";
 
@@ -126,9 +126,17 @@ const withVoipAppDelegate = (config) =>
     if (!contents.includes(VOIP_REGISTRATION)) {
       contents = contents.replace(LAUNCH_ANCHOR, `${VOIP_REGISTRATION}\n${LAUNCH_ANCHOR}`);
     }
-    if (contents.includes(CLASS_HEAD)) {
-      contents = contents.replace(CLASS_HEAD, `${CONFORMING_CLASS_HEAD}\n${DELEGATE_METHODS}`);
+    if (!contents.includes(PUSH_DELEGATE)) {
+      if (!CLASS_HEAD.test(contents))
+        throw new Error("[withVoipPush] AppDelegate class declaration not found.");
+      contents = contents.replace(
+        CLASS_HEAD,
+        (_, conformances) =>
+          `class AppDelegate: ExpoAppDelegate${conformances}, ${PUSH_DELEGATE} {\n${DELEGATE_METHODS}`,
+      );
     }
+    if (!contents.includes(VOIP_REGISTRATION))
+      throw new Error("[withVoipPush] AppDelegate launch anchor not found.");
     cfg.modResults.contents = contents;
     return cfg;
   });

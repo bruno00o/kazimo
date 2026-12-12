@@ -2,13 +2,14 @@ import {
   BackupDownloadStrategy,
   ClientBuilder,
   type ClientLike,
+  CrossProcessLockConfig,
   Session,
   SlidingSyncVersion,
   SlidingSyncVersionBuilder,
   type SyncServiceLike,
 } from "@unomed/react-native-matrix-sdk";
 import { Directory, Paths } from "expo-file-system";
-import { oidcSessionDataOf, type RotatedTokens, sessionDelegateOf } from "./auth";
+import { oauthSessionDataOf, type RotatedTokens, sessionDelegateOf } from "./auth";
 import { APP_GROUP, resolveSessionPaths, type SessionPaths, type StoreDirs } from "./store";
 
 const MAIN_PROCESS_HOLDER = "main-app";
@@ -60,7 +61,7 @@ export const sessionOf = (credentials: MatrixCredentials): Session =>
   Session.create({
     accessToken: credentials.accessToken,
     refreshToken: credentials.refreshToken,
-    oidcData: credentials.oidcClientId ? oidcSessionDataOf(credentials.oidcClientId) : undefined,
+    oauthData: credentials.oidcClientId ? oauthSessionDataOf(credentials.oidcClientId) : undefined,
     userId: credentials.userId,
     deviceId: credentials.deviceId,
     homeserverUrl: credentials.homeserver,
@@ -77,7 +78,7 @@ export const startMatrix = async (
   let builder = new ClientBuilder()
     .homeserverUrl(credentials.homeserver)
     .sessionPaths(paths.dataPath, paths.cachePath)
-    .crossProcessStoreLocksHolderName(MAIN_PROCESS_HOLDER)
+    .crossProcessLockConfig(new CrossProcessLockConfig.MultiProcess({ holderName: MAIN_PROCESS_HOLDER }))
     .slidingSyncVersionBuilder(SlidingSyncVersionBuilder.Native)
     .backupDownloadStrategy(BackupDownloadStrategy.OneShot)
     .setSessionDelegate(delegate);
@@ -88,6 +89,7 @@ export const startMatrix = async (
   await client.restoreSession(restored);
   const authWatch = client.setDelegate({
     didReceiveAuthError: () => defer(options.watchers.onAuthError),
+    onBackgroundTaskErrorReport: () => {},
   });
   const sync = await client.syncService().finish();
   await sync.start();

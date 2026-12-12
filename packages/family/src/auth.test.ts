@@ -61,7 +61,7 @@ const {
   generateScope,
   isExpiringSoon,
   normalizeHomeserver,
-  oidcSessionDataOf,
+  oauthSessionDataOf,
   persistRotatedTokens,
   REDIRECT_URI,
   refreshSession,
@@ -467,9 +467,9 @@ describe("sequential", () => {
   });
 });
 
-describe("oidcSessionDataOf", () => {
+describe("oauthSessionDataOf", () => {
   test("carries the client id the rust sdk needs to refresh", () => {
-    expect(JSON.parse(oidcSessionDataOf("01CLIENT"))).toEqual({ client_id: "01CLIENT" });
+    expect(JSON.parse(oauthSessionDataOf("01CLIENT"))).toEqual({ client_id: "01CLIENT" });
   });
 });
 

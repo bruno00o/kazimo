@@ -23,7 +23,6 @@ const KEY_SEPARATOR = "-";
 const USE_MEDIA_CACHE = true;
 
 export const CHAT_THUMBNAIL_EDGE = 1024;
-export const FULL_SCREEN_EDGE = 2048;
 export const UPLOAD_LONG_EDGE = 2048;
 
 export type Photo = { uri: string; width: number; height: number; size: number };
@@ -116,11 +115,11 @@ export const photoUri = async (client: ClientLike, ref: MediaRef, edge: number |
   if (edge === null) {
     const handle = await client.getMediaFile(source, undefined, PHOTO_MIME_TYPE, USE_MEDIA_CACHE, undefined);
     if (handle.persist(localPathOf(file.uri))) return file.uri;
-    file.write(new Uint8Array(await client.getMediaContent(source)));
+    await file.write(new Uint8Array(await client.getMediaContent(source)));
     return file.uri;
   }
 
   const thumbnail = await client.getMediaThumbnail(source, BigInt(edge), BigInt(edge));
-  file.write(new Uint8Array(thumbnail));
+  await file.write(new Uint8Array(thumbnail));
   return file.uri;
 };

@@ -112,6 +112,7 @@ export const startCallKeys = async (client: ClientLike, roomId: string): Promise
     requiresClient: false,
     updateDelayedEvent: false,
     sendDelayedEvent: false,
+    downloadFiles: false,
   };
 
   const post = (message: object): Promise<boolean> =>

@@ -13,5 +13,6 @@ config.resolver.nodeModulesPaths = [
 ];
 config.resolver.unstable_enablePackageExports = true;
 config.resolver.blockList = [/\/repos\/.*/, /\/spikes\/.*/];
+if (process.env.EXPO_NO_DOTENV) config.resolver.blockList.push(/\/\.env[^/]*$/);
 
 module.exports = config;

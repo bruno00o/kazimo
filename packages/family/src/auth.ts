@@ -182,7 +182,7 @@ export const withTokens = (
 export const isExpiringSoon = (session: Pick<StoredSession, "expiresAt">, nowMs: number): boolean =>
   session.expiresAt !== null && session.expiresAt - nowMs < EXPIRY_MARGIN_MS;
 
-export const oidcSessionDataOf = (clientId: string): string => JSON.stringify({ client_id: clientId });
+export const oauthSessionDataOf = (clientId: string): string => JSON.stringify({ client_id: clientId });
 
 export type RotatedTokens = { accessToken: string; refreshToken: string | null };
 
