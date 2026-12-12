@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import type { ClientLike } from "@unomed/react-native-matrix-sdk";
 import {
   adminSignalOf,
   adminsOf,
@@ -9,6 +10,8 @@ import {
   frameMarkerOf,
   frameSendersOf,
   powerLevelOf,
+  renamedContactContent,
+  setFrameContact,
   stateEventsOf,
   withAdminPower,
   withoutAdminPower,
@@ -252,5 +255,58 @@ describe("frameSendersOf", () => {
     expect(frameSendersOf([stateEvent("dev.kazimo.frame", "extra", {})])).toEqual([]);
     expect(frameSendersOf([stateEvent("dev.kazimo.frame", "", {}, "broken")])).toEqual([]);
     expect(frameSendersOf([created(), marker()])).toEqual([]);
+  });
+});
+
+describe("renamedContactContent", () => {
+  test("keeps the colour the frame gave the person", () => {
+    expect(renamedContactContent({ name: "Avó", tint: "cortica" }, "  Avó Lena ")).toEqual({
+      name: "Avó Lena",
+      tint: "cortica",
+    });
+  });
+
+  test("starts from the name alone for a new or removed contact", () => {
+    expect(renamedContactContent(null, "Rui")).toEqual({ name: "Rui" });
+    expect(renamedContactContent({}, "Rui")).toEqual({ name: "Rui" });
+  });
+});
+
+describe("setFrameContact", () => {
+  const realFetch = globalThis.fetch;
+  const client = {
+    session: () => ({ homeserverUrl: "https://matrix.example.org/", accessToken: "token" }),
+  } as unknown as ClientLike;
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  const stubState = (current: Response) => {
+    const writes: unknown[] = [];
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method !== "PUT") return current;
+      writes.push(JSON.parse(String(init.body)));
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    return writes;
+  };
+
+  test("a rename keeps the existing tint", async () => {
+    const writes = stubState(Response.json({ name: "Rui", tint: "ambar" }));
+    await setFrameContact(client, CONTROL_ROOM, "@rui:matrix.example.org", "Rui Pedro");
+    expect(writes).toEqual([{ name: "Rui Pedro", tint: "ambar" }]);
+  });
+
+  test("a first name writes the name alone", async () => {
+    const writes = stubState(new Response("{}", { status: 404 }));
+    await setFrameContact(client, CONTROL_ROOM, "@rui:matrix.example.org", "Rui");
+    expect(writes).toEqual([{ name: "Rui" }]);
+  });
+
+  test("an unreadable contact is not overwritten", async () => {
+    const writes = stubState(new Response("{}", { status: 500 }));
+    await expect(setFrameContact(client, CONTROL_ROOM, "@rui:matrix.example.org", "Rui")).rejects.toThrow();
+    expect(writes).toEqual([]);
   });
 });

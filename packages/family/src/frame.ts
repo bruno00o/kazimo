@@ -27,6 +27,7 @@ const POWER_LEVELS_EVENT_TYPE = "m.room.power_levels";
 const DEFAULT_POWER_LEVEL = 0;
 const CONTROL_MARKER_STATE_KEY = "";
 const REMOVED_CONTACT_CONTENT = {};
+const NOT_FOUND = 404;
 const FORGOTTEN_FRAME = "{}";
 const DIRECT_MEMBER_LIMIT = 2n;
 
@@ -106,6 +107,21 @@ const roomState = async (client: ClientLike, roomId: string): Promise<unknown> =
   return res.json();
 };
 
+const stateEventUrl = (client: ClientLike, roomId: string, eventType: string, stateKey: string): string =>
+  `${csApiBase(client)}/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/state/${encodeURIComponent(eventType)}/${encodeURIComponent(stateKey)}`;
+
+const existingRoomStateContent = async (
+  client: ClientLike,
+  roomId: string,
+  eventType: string,
+  stateKey: string,
+): Promise<unknown> => {
+  const res = await authorizedFetch(client, stateEventUrl(client, roomId, eventType, stateKey));
+  if (res.status === NOT_FOUND) return null;
+  if (!res.ok) throw new Error(`room state read ${res.status}`);
+  return res.json();
+};
+
 export const putRoomState = async (
   client: ClientLike,
   roomId: string,
@@ -113,15 +129,11 @@ export const putRoomState = async (
   stateKey: string,
   content: unknown,
 ): Promise<void> => {
-  const res = await authorizedFetch(
-    client,
-    `${csApiBase(client)}/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/state/${encodeURIComponent(eventType)}/${encodeURIComponent(stateKey)}`,
-    {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(content),
-    },
-  );
+  const res = await authorizedFetch(client, stateEventUrl(client, roomId, eventType, stateKey), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(content),
+  });
   if (!res.ok) throw new Error(`room state write ${res.status}`);
 };
 
@@ -158,15 +170,27 @@ export const frameLink = async (client: ClientLike): Promise<FrameLink | null> =
 export const frameContacts = async (client: ClientLike, controlRoomId: string): Promise<FrameContact[]> =>
   contactsOf(await roomState(client, controlRoomId));
 
-export const setFrameContact = (
+export const renamedContactContent = (previous: unknown, name: string): Record<string, unknown> => ({
+  ...asRecord(previous),
+  name: name.trim(),
+});
+
+export const setFrameContact = async (
   client: ClientLike,
   controlRoomId: string,
   userId: string,
   name: string,
-): Promise<void> =>
-  putRoomState(client, controlRoomId, CONTACT_EVENT_TYPE, contactStateKeyOf(userId), {
-    name: name.trim(),
-  });
+): Promise<void> => {
+  const stateKey = contactStateKeyOf(userId);
+  const previous = await existingRoomStateContent(client, controlRoomId, CONTACT_EVENT_TYPE, stateKey);
+  await putRoomState(
+    client,
+    controlRoomId,
+    CONTACT_EVENT_TYPE,
+    stateKey,
+    renamedContactContent(previous, name),
+  );
+};
 
 export const removeFrameContact = (
   client: ClientLike,
@@ -229,10 +253,7 @@ export const roomStateContent = async (
   eventType: string,
   stateKey: string,
 ): Promise<unknown> => {
-  const res = await authorizedFetch(
-    client,
-    `${csApiBase(client)}/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/state/${encodeURIComponent(eventType)}/${encodeURIComponent(stateKey)}`,
-  );
+  const res = await authorizedFetch(client, stateEventUrl(client, roomId, eventType, stateKey));
   if (!res.ok) throw new Error(`room state read ${res.status}`);
   return res.json();
 };
