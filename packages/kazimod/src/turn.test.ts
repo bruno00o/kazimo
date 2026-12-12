@@ -191,6 +191,16 @@ describe("a bare wake word", () => {
     expect(count(calls, "rearm")).toBe(0);
   });
 
+  test("filler and captions heard on silence are treated the same way", () => {
+    const { turn, calls } = harness();
+    expect(turn.admitTranscript("Hmm.", turn.exchange())).toBe(false);
+    expect(turn.admitTranscript("Thanks for watching!", turn.exchange())).toBe(false);
+    expect(count(calls, "rearm")).toBe(1);
+    turn.woke();
+    expect(turn.admitTranscript("Legendas pela comunidade Amara.org", turn.exchange())).toBe(false);
+    expect(count(calls, "rearm")).toBe(2);
+  });
+
   test("an empty transcript is dropped without rearming", () => {
     const { turn, calls } = harness();
     expect(turn.admitTranscript("  ", turn.exchange())).toBe(false);

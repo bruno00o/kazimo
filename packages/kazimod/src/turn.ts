@@ -1,5 +1,5 @@
-import { isBareWakeWord } from "./ai";
 import type { Listener } from "./listen";
+import { unheardReason } from "./utterance";
 
 const MAX_FOLLOWUP_CHAIN = 3;
 
@@ -47,7 +47,7 @@ export function createVoiceTurn(deps: VoiceTurnDeps): VoiceTurn {
 
   const rearmOnce = () => {
     if (rearmed) {
-      deps.log("bare wake word again: back to watching");
+      deps.log("nothing to answer again: back to watching");
       return;
     }
     rearmed = true;
@@ -106,8 +106,9 @@ export function createVoiceTurn(deps: VoiceTurnDeps): VoiceTurn {
         deps.log("transcript dropped: stopped or interrupted meanwhile");
         return false;
       }
-      if (!isBareWakeWord(text)) return true;
-      deps.log("bare wake word: nothing sent to the agent");
+      const unheard = unheardReason(text);
+      if (!unheard) return true;
+      deps.log(`${unheard}: nothing sent to the agent`);
       rearmOnce();
       return false;
     },

@@ -6,11 +6,21 @@ import type {
   UnreadItem,
   WeatherSummary,
 } from "@kazimo/shared";
-import { Effect, Schema } from "effect";
+import { Context, Effect, Schema } from "effect";
 import { Tool, Toolkit } from "effect/unstable/ai";
 import { KioskBridge } from "./bridge";
 import { type AgentConfig, daemonConfig } from "./config";
+import { makeOutbox, type Outbox } from "./outbox";
 import { prunedRingDevices, type RingDeviceBook, ringContact } from "./ring";
+import { mentionsPlace } from "./utterance";
+
+export const HeardSpeech = Context.Reference<string>("kazimo/kazimod/HeardSpeech", {
+  defaultValue: () => "",
+});
+
+export const MessageOutbox = Context.Reference<Outbox>("kazimo/kazimod/MessageOutbox", {
+  defaultValue: makeOutbox,
+});
 
 const FETCH_TIMEOUT_MS = 5000;
 const HEADLINES_PER_FEED = 20;
@@ -86,22 +96,33 @@ async function geocode(place: string, lang: string) {
 
 const ABSENT_PLACE = /^(none|null|undefined)?$/i;
 
+const WRAPPED_PLACE = /^[\s[\]"']+|[\s[\]"']+$/g;
+
 export const requestedPlace = (place?: string) => {
-  const trimmed = place?.trim() ?? "";
+  const trimmed = place?.replace(WRAPPED_PLACE, "") ?? "";
   return ABSENT_PLACE.test(trimmed) ? null : trimmed;
 };
 
-async function weatherReport(agent: AgentConfig, lang: string, askedPlace?: string): Promise<string> {
+async function weatherReport(
+  agent: AgentConfig,
+  lang: string,
+  heard: string,
+  askedPlace?: string,
+): Promise<string> {
   let latitude = agent.latitude;
   let longitude = agent.longitude;
   let where = agent.place ? ` in ${agent.place}` : "";
   const place = requestedPlace(askedPlace);
   if (place) {
-    const found = await geocode(place, lang);
-    if (!found) return `No place called "${place}" could be found.`;
-    latitude = found.latitude;
-    longitude = found.longitude;
-    where = ` in ${found.name}${found.country ? `, ${found.country}` : ""}`;
+    const literal = mentionsPlace(heard, place);
+    const found = literal ? await geocode(place, lang) : await geocode(place, lang).catch(() => null);
+    const said = literal || (found !== null && mentionsPlace(heard, found.name));
+    if (said && !found) return `No place called "${place}" could be found.`;
+    if (said && found) {
+      latitude = found.latitude;
+      longitude = found.longitude;
+      where = ` in ${found.name}${found.country ? `, ${found.country}` : ""}`;
+    }
   }
   if (latitude === null || longitude === null) {
     return "Weather is not configured on this device (no location set).";
@@ -319,21 +340,41 @@ const reportOrFallback = (run: () => Promise<string>, fallback: string) =>
     }
   });
 
+const hostTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+export const localNow = (lang: string, now = new Date(), timeZone = hostTimeZone()) => ({
+  time: new Intl.DateTimeFormat(lang, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  }).format(now),
+  weekday: new Intl.DateTimeFormat(lang, { weekday: "long", timeZone }).format(now),
+  date: new Intl.DateTimeFormat(lang, { dateStyle: "full", timeZone }).format(now),
+  isoDate: new Intl.DateTimeFormat("en-CA", { timeZone }).format(now),
+  timeZone,
+});
+
 const CurrentTime = Tool.make("CurrentTime", {
-  description: "Get the current date and time",
+  description:
+    "Get the local time, weekday and date where the person lives, already converted to their time zone and written in their language: say them as given",
   success: Schema.Struct({
-    iso: Schema.String,
+    time: Schema.String,
+    weekday: Schema.String,
+    date: Schema.String,
+    isoDate: Schema.String,
     timeZone: Schema.String,
   }),
 });
 
 const Weather = Tool.make("Weather", {
   description:
-    "Get the current weather and the forecast for today and tomorrow, at the device location by default",
+    "Get the current weather and the forecast for today and tomorrow where the person lives: the device already knows its location, so never ask for it",
   parameters: Schema.Struct({
     place: Schema.optionalKey(
       Schema.String.annotate({
-        description: "A town or place name, only when the person asks about somewhere else",
+        description:
+          "Leave out unless the person named another town or place; then that name exactly as they said it",
       }),
     ),
   }),
@@ -404,15 +445,22 @@ const PlaceCall = Tool.make("PlaceCall", {
   success: ScreenReport,
 });
 
-const SendMessage = Tool.make("SendMessage", {
+const PrepareMessage = Tool.make("PrepareMessage", {
   description:
-    "Send a text message to a known contact. Only call this after repeating the exact message aloud and hearing the person confirm it.",
+    "Prepare a written message to a known contact as soon as both the recipient and the person's own words for it are known. Nothing is sent: then read the message back once and ask whether to send it.",
   parameters: Schema.Struct({
     to: Schema.String.annotate({ description: "The name of the person to write to" }),
     text: Schema.String.annotate({
-      description: "The confirmed message, in the language the person dictated it",
+      description:
+        "The message in the person's own words, in the language they dictated it, never invented or embellished",
     }),
   }),
+  success: Schema.Struct({ report: Schema.String }),
+});
+
+const SendMessage = Tool.make("SendMessage", {
+  description:
+    "Send the prepared message the person has just agreed to after hearing it read back. It sends exactly what was read back.",
   success: Schema.Struct({
     report: Schema.String,
     done: Schema.optionalKey(Schema.Boolean),
@@ -460,6 +508,7 @@ export const AgentToolkit = Toolkit.make(
   AnswerCall,
   Contacts,
   PlaceCall,
+  PrepareMessage,
   SendMessage,
   ReadMessagesFrom,
   ShowPhotos,
@@ -516,7 +565,12 @@ const resolveContact = (contacts: Contact[], name: string): ContactMatch => {
 };
 
 const HISTORY_LIMIT = 5;
+
+export const CLOSING_REPORT = "Closing the conversation.";
 const SCREEN_OFFLINE = "The screen is not connected right now.";
+const EMPTY_MESSAGE = "The message is empty: ask the person what it should say.";
+const NOTHING_AGREED =
+  "Nothing was sent: no message was read back and agreed to. Call PrepareMessage, read the message back once and ask first.";
 
 export const AgentToolkitLayer = AgentToolkit.toLayer(
   Effect.gen(function* () {
@@ -531,15 +585,13 @@ export const AgentToolkitLayer = AgentToolkit.toLayer(
       },
     };
     return AgentToolkit.of({
-      CurrentTime: () =>
-        Effect.sync(() => ({
-          iso: new Date().toISOString(),
-          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        })),
+      CurrentTime: () => Effect.sync(() => localNow(config.lang)),
       Weather: ({ place }) =>
-        reportOrFallback(
-          () => weatherReport(config.agent, config.lang, place),
-          "The weather service could not be reached right now.",
+        Effect.flatMap(Effect.service(HeardSpeech), (heard) =>
+          reportOrFallback(
+            () => weatherReport(config.agent, config.lang, heard, place),
+            "The weather service could not be reached right now.",
+          ),
         ),
       News: () =>
         reportOrFallback(() => newsReport(config.agent), "The news feeds could not be reached right now."),
@@ -595,14 +647,28 @@ export const AgentToolkitLayer = AgentToolkit.toLayer(
           void ringContact(config.ring, match.contact, crypto.randomUUID(), ringBook);
           return { report: `Calling ${match.contact.displayName} now.`, screen: true };
         }),
-      SendMessage: ({ to, text }) =>
-        Effect.sync(() => {
+      PrepareMessage: ({ to, text }) =>
+        Effect.map(Effect.service(MessageOutbox), (outbox) => {
           const match = resolveContact(bridge.contacts(), to);
           if (!match.contact) return { report: match.report };
-          if (!bridge.send({ type: "send-message", roomId: match.contact.roomId, text })) {
+          const message = text.trim();
+          if (!message) return { report: EMPTY_MESSAGE };
+          const name = match.contact.displayName;
+          const agreed = outbox.prepare({ roomId: match.contact.roomId, to: name, text: message });
+          return {
+            report: agreed
+              ? `The person already agreed to this message for ${name} when you read it back: call SendMessage now.`
+              : `Not sent yet. Now ask the person, in one short question, whether to send ${name} this message, repeating it word for word: "${message}". It is sent only if their next answer is yes.`,
+          };
+        }),
+      SendMessage: () =>
+        Effect.map(Effect.service(MessageOutbox), (outbox) => {
+          const draft = outbox.take();
+          if (!draft) return { report: NOTHING_AGREED };
+          if (!bridge.send({ type: "send-message", roomId: draft.roomId, text: draft.text })) {
             return { report: SCREEN_OFFLINE };
           }
-          return { report: `The message to ${match.contact.displayName} was sent.`, done: true };
+          return { report: `The message to ${draft.to} was sent: "${draft.text}".`, done: true };
         }),
       ReadMessagesFrom: ({ name }) =>
         Effect.promise(async () => {
@@ -650,7 +716,7 @@ export const AgentToolkitLayer = AgentToolkit.toLayer(
           const sentAt = reply.result.timestamp ? `, sent at ${timeOf(reply.result.timestamp)},` : "";
           return { report: `The latest photo${sender}${sentAt} is now on the screen.`, screen: true };
         }),
-      EndChat: () => Effect.succeed({ report: "Closing the conversation.", done: true, end: true }),
+      EndChat: () => Effect.succeed({ report: CLOSING_REPORT, done: true, end: true }),
     });
   }),
 );

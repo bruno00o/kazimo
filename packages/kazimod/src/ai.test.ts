@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isBareWakeWord, spokenText, withoutEmoji } from "./ai";
+import { isBareWakeWord, spokenText, withoutEmoji, withoutLeadingWakeWord } from "./ai";
 
 describe("withoutEmoji", () => {
   test("emojis are removed from a reply", () => {
@@ -68,6 +68,32 @@ describe("isBareWakeWord", () => {
       "que tempo faz",
     ]) {
       expect(isBareWakeWord(text)).toBe(false);
+    }
+  });
+});
+
+describe("withoutLeadingWakeWord", () => {
+  test("a wake word said again at the start of a question is dropped", () => {
+    expect(withoutLeadingWakeWord("Kazimo, que tempo faz?")).toBe("Que tempo faz?");
+    expect(withoutLeadingWakeWord("Quasimo quelle heure est-il ?")).toBe("Quelle heure est-il ?");
+    expect(withoutLeadingWakeWord("Quasimodo, qui est président de la France ?")).toBe(
+      "Qui est président de la France ?",
+    );
+    expect(withoutLeadingWakeWord("Kazimo, Kazimo, liga ao Bruno.")).toBe("Liga ao Bruno.");
+    expect(withoutLeadingWakeWord("« Kázimo », que horas são?")).toBe("Que horas são?");
+  });
+
+  test("anything that is not a wake word in front is kept as heard", () => {
+    for (const text of [
+      "Quasimodo est de qui ?",
+      "Quasimodo",
+      "Kazimo.",
+      "Casimiro, liga-me",
+      "quase morreu",
+      "que tempo faz",
+      "",
+    ]) {
+      expect(withoutLeadingWakeWord(text)).toBe(text);
     }
   });
 });

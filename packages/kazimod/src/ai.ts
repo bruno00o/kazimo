@@ -41,14 +41,29 @@ export const spokenText = (transcript: string) => {
 
 const BARE_WAKE_WORDS = new Set(["kazimo", "quasimo", "casimo", "kasimo"]);
 
+const MISHEARD_VOCATIVE_WAKE_WORDS = new Set(["quasimodo", "kazimodo", "casimodo"]);
+
+const LEADING_WORD = /^[\s\u00AB"'\u201C]*([\p{L}\p{M}]+)([^\p{L}\p{N}]*)([\s\S]*)$/u;
+
+export const folded = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
 export const isBareWakeWord = (transcript: string) => {
-  const words = transcript
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
+  const words = folded(transcript)
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
   return words.length > 0 && words.every((word) => BARE_WAKE_WORDS.has(word));
+};
+
+export const withoutLeadingWakeWord = (transcript: string): string => {
+  const match = LEADING_WORD.exec(transcript);
+  if (!match) return transcript;
+  const [, word = "", separator = "", rest = ""] = match;
+  const key = folded(word);
+  const vocative = /[,!:]/.test(separator);
+  const wake = BARE_WAKE_WORDS.has(key) || (vocative && MISHEARD_VOCATIVE_WAKE_WORDS.has(key));
+  const question = rest.trim();
+  if (!wake || !/[\p{L}\p{N}]/u.test(question)) return transcript;
+  return withoutLeadingWakeWord(question.charAt(0).toUpperCase() + question.slice(1));
 };
 
 const EMOJI = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u200D|\uFE0F/gu;

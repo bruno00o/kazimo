@@ -4,8 +4,19 @@ import { type AiError, Chat, LanguageModel, type Prompt } from "effect/unstable/
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/unstable/http";
 import { type ComposerNode, decodeComposerReply } from "./a2ui";
 import { withoutEmoji } from "./ai";
+import { KioskBridge } from "./bridge";
 import { daemonConfig } from "./config";
-import { AgentToolkit, AgentToolkitLayer } from "./tools";
+import { asksToSend, makeOutbox, type Outbox, readBackLine } from "./outbox";
+import { europeanPortugueseRule } from "./pt-pt";
+import {
+  AgentToolkit,
+  AgentToolkitLayer,
+  CLOSING_REPORT,
+  HeardSpeech,
+  localNow,
+  MessageOutbox,
+} from "./tools";
+import { asksForCurrentOfficeHolder, farewellLine, isFarewell } from "./utterance";
 
 const withoutNullToolCalls = (text: string): string => {
   const completion = JSON.parse(text) as { choices?: Array<{ message?: { tool_calls?: unknown } }> };
@@ -48,28 +59,75 @@ const MAX_AGENT_TURNS = 5;
 const MAX_COMPOSER_ATTEMPTS = 2;
 const MAX_CONVERSATION_EXCHANGES = 10;
 
-const systemPrompt = (lang: string) =>
+type ToolName = keyof typeof AgentToolkit.tools & string;
+
+const TOOL_NAMES = Object.keys(AgentToolkit.tools) as ToolName[];
+const TOOLS_UNTIL_AGREED = TOOL_NAMES.filter((name) => name !== "SendMessage");
+
+export const toolChoiceFor = (outbox: Outbox, searchFirst: boolean) => {
+  if (outbox.approved()) return { mode: "required" as const, oneOf: ["SendMessage" as const] };
+  if (searchFirst) return { mode: "required" as const, oneOf: ["Search" as const] };
+  return { mode: "auto" as const, oneOf: TOOLS_UNTIL_AGREED };
+};
+
+const contactsLine = (names: readonly string[]) =>
+  names.length
+    ? `The person's contacts are: ${names.join(", ")}. When they name one of them to call, message or hear from, call the matching tool with that name right away. `
+    : "";
+
+const languageRule = (lang: string) => (lang.toLowerCase() === "pt-pt" ? `${europeanPortugueseRule} ` : "");
+
+const dateLine = (lang: string, now: Date) => {
+  const local = localNow(lang, now);
+  return (
+    `Today is ${local.date} (${local.isoDate}), in the ${local.timeZone} time zone where the person lives: ` +
+    `anything dated earlier already happened, never present it as upcoming. ` +
+    `For the time, call CurrentTime and say the local time it returns exactly as given. `
+  );
+};
+
+const placeLine = (place: string | null) =>
+  place
+    ? `The person lives in ${place}: that is what here, local and nearby mean, so use it in searches and never ask them where they are. `
+    : "";
+
+export interface PromptContext {
+  readonly contacts?: readonly string[];
+  readonly place?: string | null;
+  readonly now?: Date;
+}
+
+export const systemPrompt = (
+  lang: string,
+  { contacts = [], place = null, now = new Date() }: PromptContext = {},
+) =>
   `You are Kazimo, a friendly voice assistant for an elderly person. ` +
-  `Today's date is ${new Date().toISOString().slice(0, 10)}: anything dated earlier already happened, never present it as upcoming. ` +
+  dateLine(lang, now) +
+  placeLine(place) +
   `Answer in the language with BCP 47 code "${lang}". ` +
+  languageRule(lang) +
   `Be brief and warm: one or two spoken sentences, no lists, no markup. ` +
   `If you did not understand what was said, or it sounds like background noise, a stray word or nothing meant for you, simply say you did not catch it and ask them to say it again; never guess a subject or invent a topic, and never bring up health, calls or messages that were not mentioned. ` +
   `Answer from your own knowledge only for timeless facts that cannot have changed, like history, geography or how things work. ` +
-  `For anything that can change over time, who currently holds an office or title, the latest news, prices, schedules, weather, results, or whatever the person means by now or current, always call Search first and answer only from what it returns: your memory may predate the change, and a confident wrong answer is the worst outcome. ` +
+  `Who holds an office or a title today, a president, prime minister, minister, mayor, monarch or pope of any country, is never a timeless fact: always call Search before naming anyone, even when you feel sure, because your memory may predate the last election or succession. ` +
+  `For anything else that can change over time, the latest news, prices, schedules, results, or whatever the person means by now or current, always call Search first and answer only from what it returns: your memory may predate the change, and a confident wrong answer is the worst outcome. ` +
+  `For the weather or the temperature, call Weather: it already knows where the person lives, so never ask them where they are and never pass a place they did not name. ` +
   `The configured feeds and location are the right ones for the person whatever their language: translate what matters from tool results into the answer language. ` +
   `If no tool covers the question, or a tool reports it is not configured or unreachable, say plainly that you cannot check that, and never improvise an answer from memory. ` +
   `When you answer from search results, state only what the results actually say; if they do not settle the question, say so. ` +
   `Saying you do not know is always a good answer; a confident wrong answer never is. ` +
   `You can reach the family through your tools: Contacts lists who is known, PlaceCall starts a video call, ` +
-  `SendMessage sends a written message, ReadMessagesFrom reads back what one person wrote, ShowPhotos puts a photo they sent on the screen. ` +
+  `PrepareMessage and SendMessage send a written message, ReadMessagesFrom reads back what one person wrote, ShowPhotos puts a photo they sent on the screen. ` +
   `Use these tools directly, without asking permission and without claiming not to know a name before the tool has said so. ` +
-  `To send a message: as soon as you have the recipient and the message, even both in one sentence, repeat the message once and ask whether to send it; ` +
+  contactsLine(contacts) +
+  `To send a message: as soon as you have the recipient and the message, even both in one sentence, call PrepareMessage, then repeat the message once and ask whether to send it; ` +
   `at the first yes call SendMessage. One confirmation exactly: never a second one, and never re-ask for something already said. ` +
   `The message is always the person's own words: if they have not said what to write, ask what the message should be, and never invent or embellish its content. ` +
   `If a tool reports a name matches nobody, say so instead of guessing. ` +
   `When the person signals they are finished, saying stop, enough, that is all, no thank you or goodbye, call EndChat to close the conversation. ` +
   `Never give medical advice: no diagnosis, no medication guidance, no reassurance about symptoms. ` +
   `If a question touches health, say it is one for a doctor and suggest calling a close family member to talk about it. ` +
+  `When the person says they feel dizzy, faint, weak, sick, unwell or in pain, in any language and in any words, never only comfort them or ask how they feel: in that same answer, say it is something for a doctor and offer to call a close family member right now. ` +
   `If the person sounds hurt, unwell or in danger, tell them to call someone for help right now.`;
 
 const composerSystemPrompt = (lang: string) =>
@@ -123,6 +181,8 @@ interface Conversation {
   session: Chat.Service;
   lastUsed: number;
   exchanges: number;
+  heard: string[];
+  outbox: Outbox;
 }
 
 export interface ComposedScreen {
@@ -147,6 +207,7 @@ export class Agent extends Context.Service<
     Agent,
     Effect.gen(function* () {
       const config = yield* daemonConfig;
+      const bridge = yield* KioskBridge;
       const toolkit = yield* AgentToolkit;
       const model = yield* OpenAiLanguageModel.model(config.ai.llmModel).captureRequirements;
 
@@ -161,20 +222,48 @@ export class Agent extends Context.Service<
       };
 
       const ask = Effect.fn("Agent.ask")(function* (question: string) {
+        const closing = isFarewell(question);
+        const goodbye = closing ? farewellLine(config.lang) : null;
+        if (goodbye) {
+          conversation = null;
+          return {
+            speech: goodbye,
+            reports: [`EndChat: ${CLOSING_REPORT}`],
+            screenClaimed: false,
+            final: true,
+          };
+        }
         const kept = liveConversation() ?? {
-          session: yield* Chat.fromPrompt([{ role: "system", content: systemPrompt(config.lang) }]),
+          session: yield* Chat.fromPrompt([
+            {
+              role: "system",
+              content: systemPrompt(config.lang, {
+                contacts: bridge.contacts().map((contact) => contact.displayName),
+                place: config.agent.place,
+              }),
+            },
+          ]),
           lastUsed: Date.now(),
           exchanges: 0,
+          heard: [],
+          outbox: makeOutbox(),
         };
         conversation = kept;
+        kept.heard.push(question);
+        const heard = kept.heard.join("\n");
+        const outbox = kept.outbox;
+        outbox.hear(question);
         const reports: string[] = [];
         let prompt: Prompt.MessageEncoded[] = [{ role: "user", content: [{ type: "text", text: question }] }];
         let speech = "";
         let screenClaimed = false;
         let final = false;
         let ended = false;
+        const searchFirst = asksForCurrentOfficeHolder(question);
         for (let turn = 0; turn < MAX_AGENT_TURNS; turn++) {
-          const response = yield* kept.session.generateText({ prompt, toolkit });
+          const response = yield* kept.session
+            .generateText({ prompt, toolkit, toolChoice: toolChoiceFor(outbox, searchFirst && turn === 0) })
+            .pipe(Effect.provideService(HeardSpeech, heard), Effect.provideService(MessageOutbox, outbox));
           prompt = [];
           for (const part of response.toolResults) {
             const result = part.result as Record<string, unknown>;
@@ -189,9 +278,13 @@ export class Agent extends Context.Service<
             break;
           }
         }
+        const offered = outbox.prepared();
+        if (offered && !asksToSend(speech, offered)) speech = readBackLine(config.lang, offered) ?? speech;
+        outbox.spoke(speech);
         kept.lastUsed = Date.now();
         kept.exchanges += 1;
-        if (ended) conversation = null;
+        if (ended || closing) conversation = null;
+        if (closing) final = true;
         return { speech: withoutEmoji(speech), reports, screenClaimed, final };
       }, Effect.provide(model));
 

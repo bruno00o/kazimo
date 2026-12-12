@@ -10,7 +10,7 @@ import {
 import { Context, Effect, Layer, Schema } from "effect";
 import kioskPage from "../../kiosk/index.html";
 import { Agent, type AgentReply, type ComposedScreen } from "./agent";
-import { speak, transcribe } from "./ai";
+import { speak, transcribe, withoutLeadingWakeWord } from "./ai";
 import { wavFromPcm16 } from "./audio";
 import { KioskBridge, type KioskBridgeApi } from "./bridge";
 import { type CaptureStore, createCaptureStore } from "./capture";
@@ -157,7 +157,7 @@ function start(
     if (!turn.admitTranscript(text, exchange)) return;
 
     const askStarted = Date.now();
-    const reply = await agent.ask(text);
+    const reply = await agent.ask(withoutLeadingWakeWord(text));
     for (const report of reply.reports) log(`tool: ${report}`);
     log(`agent (${Date.now() - askStarted}ms): ${reply.speech}`);
     if (!reply.speech.trim() || turn.exchange() !== exchange) return;
@@ -317,7 +317,7 @@ function start(
                 ws.send(JSON.stringify(wake));
               },
               onRearm() {
-                log("listening again after a bare wake word");
+                log("listening again: nothing to answer was heard");
                 const wake: DaemonToKiosk = { type: "wake" };
                 ws.send(JSON.stringify(wake));
               },
@@ -375,6 +375,8 @@ function start(
           log(`ring devices: ${counted || "none"}`);
         } else if (msg.type === "dial-labels") {
           dial.setLabels(msg.labels);
+        } else if (msg.type === "dial-screen") {
+          dial.setScreen(msg.on);
         } else if (msg.type === "history" || msg.type === "photos-result") {
           bridge.resolveRequest(msg);
         } else if (msg.type === "announce") {
