@@ -1,0 +1,119 @@
+{
+	"include": [
+		"$(MODDABLE)/examples/manifest_base.json",
+		"$(MODDABLE)/examples/manifest_commodetto.json",
+		"$(MODDABLE)/examples/manifest_typings.json",
+		"$(MODDABLE)/modules/commodetto/outline"
+	],
+	"creation": {
+		"static": 0,
+		"chunk": {
+			"initial": 98304,
+			"incremental": 0
+		},
+		"heap": {
+			"initial": 6144,
+			"incremental": 0
+		},
+		"stack": 512
+	},
+	"modules": {
+		"*": [
+			"./src/app",
+			"./src/view",
+			"./src/icons",
+			"./src/motion",
+			"./src/protocol"
+		],
+		"dial": "../../packages/shared/src/dial"
+	},
+	"resources": {
+		"*-mask": [
+			"./build/assets/outfit-bold-49",
+			"./build/assets/outfit-bold-37",
+			"./build/assets/outfit-bold-26",
+			"./build/assets/outfit-bold-19",
+			"./build/assets/outfit-bold-44",
+			"./build/assets/outfit-bold-40",
+			"./build/assets/outfit-bold-34",
+			"./build/assets/outfit-bold-30",
+			"./build/assets/outfit-semibold-24",
+			"./build/assets/outfit-bold-84"
+		]
+	},
+	"config": {
+		"style": "rows"
+	},
+	"defines": {
+		"ili9341": {
+			"hz": 80000000
+		},
+		"spi": {
+			"esp32": {
+				"transactionsize": 1024
+			}
+		}
+	},
+	"platforms": {
+		"esp32": {
+			"modules": {
+				"*": [
+					"./esp32/main",
+					"./esp32/hardware",
+					"./esp32/usbcdc"
+				]
+			},
+			"preload": [
+				"usbcdc"
+			],
+			"dependency": [
+				{
+					"idf": "esp_driver_usb_serial_jtag"
+				}
+			],
+			"esp32Config": {
+				"CONFIG_ESP_TASK_WDT_EN": "y",
+				"CONFIG_ESP_TASK_WDT_INIT": "y",
+				"CONFIG_ESP_TASK_WDT_PANIC": "y",
+				"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "5",
+				"CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0": "y",
+				"CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1": "y"
+			}
+		},
+		"mac": {
+			"include": [
+				"$(MODULES)/files/file/manifest.json",
+				"$(MODDABLE)/modules/commodetto/manifest_bufferout.json"
+			],
+			"modules": {
+				"*": [
+					"./sim/main",
+					"./sim/bench",
+					"./build/gen/scenes"
+				]
+			},
+			"config": {
+				"shots": "$(SHOTS_DIR)"
+			},
+			"creation": {
+				"static": 0,
+				"chunk": {
+					"initial": 1048576,
+					"incremental": 0
+				},
+				"heap": {
+					"initial": 16384,
+					"incremental": 0
+				},
+				"stack": 1024
+			}
+		}
+	},
+	"typescript": {
+		"tsconfig": {
+			"compilerOptions": {
+				"strict": true
+			}
+		}
+	}
+}

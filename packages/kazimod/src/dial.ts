@@ -1,11 +1,13 @@
 import { access, open } from "node:fs/promises";
 import {
   DIAL_BAUD_RATE,
+  DIAL_HEARTBEAT_MS,
   type DialCapability,
   type DialCommand,
   type DialEvent,
   type DialLabelSet,
   dialLabelsCommand,
+  dialScreenCommand,
   encodeDialCommand,
   parseDialEvent,
 } from "@kazimo/shared";
@@ -45,11 +47,22 @@ export const dialGreeting = (labels: DialLabelSet): DialCommand[] => [
   dialLabelsCommand(labels, NO_CAPS),
 ];
 
-export const dialReplyTo = (
+export const dialRepliesTo = (
   event: DialEvent,
   labels: DialLabelSet,
+  screenOn: boolean,
   caps: ReadonlySet<DialCapability>,
-): DialCommand | null => (event.t === "hello" ? dialLabelsCommand(labels, caps) : null);
+): DialCommand[] => {
+  if (event.t !== "hello") return [];
+  const screen = dialScreenCommand(screenOn, caps);
+  return screen ? [dialLabelsCommand(labels, caps), screen] : [dialLabelsCommand(labels, caps)];
+};
+
+export const dialHeartbeat = (write: (command: DialCommand) => void) =>
+  Effect.sleep(DIAL_HEARTBEAT_MS).pipe(
+    Effect.andThen(Effect.sync(() => write({ t: "ping" }))),
+    Effect.forever,
+  );
 
 export const dialListenCommand = (
   listening: DialListening,
@@ -62,6 +75,7 @@ export interface DialApi {
   readonly connected: () => boolean;
   readonly setLabels: (labels: DialLabelSet) => void;
   readonly listen: (listening: DialListening) => void;
+  readonly setScreen: (on: boolean) => void;
   readonly onEvent: (listener: (event: DialEvent) => void) => () => void;
 }
 
@@ -73,6 +87,7 @@ export class Dial extends Context.Service<Dial, DialApi>()("kazimo/kazimod/Dial"
 
       const listeners = new Set<(event: DialEvent) => void>();
       let labels = BLANK_LABELS;
+      let screenOn = true;
       let caps = NO_CAPS;
       let write: ((command: DialCommand) => void) | null = null;
 
@@ -84,6 +99,12 @@ export class Dial extends Context.Service<Dial, DialApi>()("kazimo/kazimod/Dial"
         },
         listen: (listening) => {
           const command = dialListenCommand(listening, caps);
+          if (command) write?.(command);
+        },
+        setScreen: (on) => {
+          if (on === screenOn) return;
+          screenOn = on;
+          const command = dialScreenCommand(on, caps);
           if (command) write?.(command);
         },
         onEvent: (listener) => {
@@ -141,6 +162,7 @@ export class Dial extends Context.Service<Dial, DialApi>()("kazimo/kazimod/Dial"
         caps = NO_CAPS;
         yield* log(`connected on ${path}`);
         for (const command of dialGreeting(labels)) write?.(command);
+        yield* Effect.forkScoped(dialHeartbeat((command) => write?.(command)));
 
         let pending = "";
         let idleReads = 0;
@@ -169,10 +191,9 @@ export class Dial extends Context.Service<Dial, DialApi>()("kazimo/kazimod/Dial"
             for (const line of taken.lines) {
               const event = parseDialEvent(line);
               if (event === null) continue;
-              yield* log(JSON.stringify(event));
+              if (event.t !== "pong") yield* log(JSON.stringify(event));
               caps = dialCapsAfter(event, caps);
-              const reply = dialReplyTo(event, labels, caps);
-              if (reply) write?.(reply);
+              for (const reply of dialRepliesTo(event, labels, screenOn, caps)) write?.(reply);
               for (const listener of listeners) listener(event);
             }
           }),

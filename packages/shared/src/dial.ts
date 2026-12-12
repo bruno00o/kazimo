@@ -1,5 +1,7 @@
 export const DIAL_BAUD_RATE = 115200;
 export const DIAL_LABEL_MAX_LENGTH = 24;
+export const DIAL_HEARTBEAT_MS = 2000;
+export const DIAL_SILENCE_MS = 6000;
 
 export const DIAL_BUTTONS = ["green", "magenta"] as const;
 export type DialButton = (typeof DIAL_BUTTONS)[number];
@@ -13,7 +15,7 @@ export type DialIcon = (typeof DIAL_ICONS)[number];
 export const DIAL_LISTEN_STATES = ["wait", "hear", "off"] as const;
 export type DialListenState = (typeof DIAL_LISTEN_STATES)[number];
 
-export const DIAL_CAPABILITIES = ["title", "icons", "listen", "volume"] as const;
+export const DIAL_CAPABILITIES = ["title", "icons", "listen", "volume", "tint", "screen"] as const;
 export type DialCapability = (typeof DIAL_CAPABILITIES)[number];
 
 export type DialEvent =
@@ -31,6 +33,7 @@ export interface DialLabels {
   of?: number;
   gi?: DialIcon;
   mi?: DialIcon;
+  tint?: string;
 }
 
 export interface DialLabelSet {
@@ -41,8 +44,14 @@ export interface DialLabelSet {
 export type DialCommand =
   | ({ t: "labels" } & DialLabels)
   | { t: "listen"; s: DialListenState; ms?: number }
+  | { t: "screen"; on: boolean }
   | { t: "hello" }
   | { t: "ping" };
+
+const DIAL_TINT_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+export const isDialTint = (value: unknown): value is string =>
+  typeof value === "string" && DIAL_TINT_PATTERN.test(value);
 
 const isOneOf = <T extends string>(values: readonly T[], value: unknown): value is T =>
   typeof value === "string" && (values as readonly string[]).includes(value);
@@ -83,7 +92,8 @@ export const parseDialEvent = (line: string): DialEvent | null => {
   }
 };
 
-const withoutIcons = ({ gi: _green, mi: _magenta, ...labels }: DialLabels): DialLabels => labels;
+const withoutExtras = ({ gi: _green, mi: _magenta, tint: _tint, ...labels }: DialLabels): DialLabels =>
+  labels;
 
 const iconsOf = ({ gi, mi }: DialLabels): Pick<DialLabels, "gi" | "mi"> => ({
   ...(gi ? { gi } : {}),
@@ -92,8 +102,12 @@ const iconsOf = ({ gi, mi }: DialLabels): Pick<DialLabels, "gi" | "mi"> => ({
 
 export const dialLabelsCommand = (set: DialLabelSet, caps: ReadonlySet<DialCapability>): DialCommand => ({
   t: "labels",
-  ...withoutIcons(caps.has("title") ? set.rich : set.plain),
+  ...withoutExtras(caps.has("title") ? set.rich : set.plain),
   ...(caps.has("icons") ? iconsOf(set.rich) : {}),
+  ...(caps.has("tint") && isDialTint(set.rich.tint) ? { tint: set.rich.tint } : {}),
 });
+
+export const dialScreenCommand = (on: boolean, caps: ReadonlySet<DialCapability>): DialCommand | null =>
+  caps.has("screen") ? { t: "screen", on } : null;
 
 export const encodeDialCommand = (command: DialCommand): string => `${JSON.stringify(command)}\n`;

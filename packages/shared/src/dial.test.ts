@@ -6,7 +6,9 @@ import {
   type DialCommand,
   type DialLabelSet,
   dialLabelsCommand,
+  dialScreenCommand,
   encodeDialCommand,
+  isDialTint,
   parseDialEvent,
 } from "./dial";
 
@@ -58,6 +60,14 @@ describe("parseDialEvent", () => {
     expect(parseDialEvent('{"t":"hello","fw":"3.0","caps":"title"}')).toEqual({ t: "hello", fw: "3.0" });
   });
 
+  test("the person colour and the night screen are known capabilities", () => {
+    expect(parseDialEvent('{"t":"hello","fw":"2.2.0","caps":["title","tint","screen"]}')).toEqual({
+      t: "hello",
+      fw: "2.2.0",
+      caps: ["title", "tint", "screen"],
+    });
+  });
+
   test("refuses upstream messages whose payload is off", () => {
     expect(parseDialEvent('{"t":"hello"}')).toBeNull();
     expect(parseDialEvent('{"t":"wheel","d":3}')).toBeNull();
@@ -91,6 +101,31 @@ describe("encodeDialCommand", () => {
     );
     expect(encodeDialCommand({ t: "listen", s: "off" })).toBe('{"t":"listen","s":"off"}\n');
     expect(encodeDialCommand({ t: "hello" })).toBe('{"t":"hello"}\n');
+  });
+
+  test("frames the screen switch", () => {
+    expect(encodeDialCommand({ t: "screen", on: false })).toBe('{"t":"screen","on":false}\n');
+  });
+});
+
+describe("isDialTint", () => {
+  test("accepts only a six digit hex colour", () => {
+    expect(isDialTint("#86d0ee")).toBe(true);
+    expect(isDialTint("#ABCDEF")).toBe(true);
+    expect(isDialTint("#abc")).toBe(false);
+    expect(isDialTint("86d0ee")).toBe(false);
+    expect(isDialTint("#86d0eeff")).toBe(false);
+    expect(isDialTint("#86d0eg")).toBe(false);
+    expect(isDialTint(0x86d0ee)).toBe(false);
+    expect(isDialTint(undefined)).toBe(false);
+  });
+});
+
+describe("dialScreenCommand", () => {
+  test("switches the screen only on a Dial that announced it", () => {
+    expect(dialScreenCommand(false, new Set<DialCapability>(["screen"]))).toEqual({ t: "screen", on: false });
+    expect(dialScreenCommand(true, new Set<DialCapability>(["screen"]))).toEqual({ t: "screen", on: true });
+    expect(dialScreenCommand(false, new Set<DialCapability>(["title", "tint"]))).toBeNull();
   });
 });
 
@@ -151,5 +186,38 @@ describe("dialLabelsCommand", () => {
       magenta: "Desligar",
       mi: "hangup",
     });
+  });
+
+  test("the person colour goes only to a Dial that announced it", () => {
+    const tinted: DialLabelSet = { ...faces, rich: { ...faces.rich, tint: "#86d0ee" } };
+    expect(dialLabelsCommand(tinted, capable("title", "tint"))).toEqual({
+      t: "labels",
+      green: "Ligar",
+      magenta: "Voltar",
+      title: "João",
+      at: 2,
+      of: 5,
+      tint: "#86d0ee",
+    });
+    expect(dialLabelsCommand(tinted, capable("title"))).toEqual({
+      t: "labels",
+      green: "Ligar",
+      magenta: "Voltar",
+      title: "João",
+      at: 2,
+      of: 5,
+    });
+    expect(dialLabelsCommand(tinted, capable())).toEqual({
+      t: "labels",
+      green: "Ligar João",
+      magenta: "Voltar",
+    });
+  });
+
+  test("a malformed colour is left out", () => {
+    for (const tint of ["#abc", "blue", "#86d0eeff", ""]) {
+      const set: DialLabelSet = { ...faces, rich: { ...faces.rich, tint } };
+      expect(dialLabelsCommand(set, capable("tint"))).not.toHaveProperty("tint");
+    }
   });
 });

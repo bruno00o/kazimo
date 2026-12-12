@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "types": ["bun"],
+    "paths": {
+      "dial": ["../../packages/shared/src/dial.ts"],
+      "@kazimo/shared": ["../../packages/shared/src/index.ts"],
+      "app": ["./src/app.ts"],
+      "icons": ["./src/icons.ts"],
+      "motion": ["./src/motion.ts"],
+      "protocol": ["./src/protocol.ts"],
+      "view": ["./src/view.ts"],
+      "Resource": ["./test/stubs/Resource.ts"],
+      "commodetto/*": ["./test/stubs/commodetto/*"]
+    }
+  },
+  "include": ["test/**/*.ts", "tools/*.ts"]
+}

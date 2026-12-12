@@ -8,13 +8,15 @@ import {
   type DialLabelSet,
   parseDialEvent,
 } from "@kazimo/shared";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import {
   DialPortError,
   dialCapsAfter,
   dialGreeting,
+  dialHeartbeat,
   dialListenCommand,
-  dialReplyTo,
+  dialRepliesTo,
   takeDialLines,
 } from "./dial";
 import { drainSerialInput } from "./serial";
@@ -71,8 +73,7 @@ async function pump(
       const event = parseDialEvent(line);
       if (event === null) continue;
       caps = dialCapsAfter(event, caps);
-      const reply = dialReplyTo(event, labels, caps);
-      if (reply) port.write(reply);
+      for (const reply of dialRepliesTo(event, labels, true, caps)) port.write(reply);
       seen.push(event);
     }
   }
@@ -98,27 +99,79 @@ describe("takeDialLines", () => {
   });
 });
 
-describe("dialReplyTo", () => {
+describe("dialRepliesTo", () => {
   test("rewrites the cached labels when the firmware reintroduces itself", () => {
-    expect(dialReplyTo({ t: "hello", fw: "1.0" }, RINGING, NO_CAPS)).toEqual({
-      t: "labels",
-      green: "Atender",
-      magenta: "Recusar",
-    });
+    expect(dialRepliesTo({ t: "hello", fw: "1.0" }, RINGING, true, NO_CAPS)).toEqual([
+      { t: "labels", green: "Atender", magenta: "Recusar" },
+    ]);
   });
 
-  test("a firmware that shows titles gets the rich labels back", () => {
-    expect(dialReplyTo({ t: "hello", fw: "2.0", caps: [...DIAL_CAPABILITIES] }, FACES, ALL_CAPS)).toEqual({
-      t: "labels",
-      ...FACES.rich,
-    });
+  test("a firmware that shows titles gets the rich labels back, then the screen state", () => {
+    expect(
+      dialRepliesTo({ t: "hello", fw: "2.0", caps: [...DIAL_CAPABILITIES] }, FACES, true, ALL_CAPS),
+    ).toEqual([
+      { t: "labels", ...FACES.rich },
+      { t: "screen", on: true },
+    ]);
+  });
+
+  test("a Dial reconnecting at night learns the main screen is off", () => {
+    const caps = new Set<DialCapability>(["screen"]);
+    expect(dialRepliesTo({ t: "hello", fw: "2.2.0", caps: ["screen"] }, RINGING, false, caps).at(-1)).toEqual(
+      {
+        t: "screen",
+        on: false,
+      },
+    );
+  });
+
+  test("a firmware without the screen capability never hears about it", () => {
+    const replies = dialRepliesTo(
+      { t: "hello", fw: "2.1.0", caps: ["title"] },
+      FACES,
+      false,
+      new Set(["title"]),
+    );
+    expect(replies.some((reply) => reply.t === "screen")).toBe(false);
+  });
+
+  test("the caller's colour reaches a Dial that announced the tint, and only that one", () => {
+    const tinted: DialLabelSet = { ...RINGING, rich: { ...RINGING.rich, tint: "#e7876a" } };
+    const hello: DialEvent = { t: "hello", fw: "2.2.0", caps: ["title", "icons", "tint"] };
+    expect(dialRepliesTo(hello, tinted, true, new Set(["title", "icons", "tint"]))).toEqual([
+      { t: "labels", ...tinted.rich },
+    ]);
+    expect(dialRepliesTo(hello, tinted, true, new Set(["title", "icons"]))).toEqual([
+      { t: "labels", ...RINGING.rich },
+    ]);
   });
 
   test("stays quiet for every other event", () => {
-    expect(dialReplyTo({ t: "wheel", d: 1 }, RINGING, ALL_CAPS)).toBeNull();
-    expect(dialReplyTo({ t: "button", b: "green", k: "press" }, RINGING, ALL_CAPS)).toBeNull();
-    expect(dialReplyTo({ t: "maintenance" }, RINGING, ALL_CAPS)).toBeNull();
-    expect(dialReplyTo({ t: "pong" }, RINGING, ALL_CAPS)).toBeNull();
+    expect(dialRepliesTo({ t: "wheel", d: 1 }, RINGING, true, ALL_CAPS)).toEqual([]);
+    expect(dialRepliesTo({ t: "button", b: "green", k: "press" }, RINGING, true, ALL_CAPS)).toEqual([]);
+    expect(dialRepliesTo({ t: "maintenance" }, RINGING, true, ALL_CAPS)).toEqual([]);
+    expect(dialRepliesTo({ t: "pong" }, RINGING, true, ALL_CAPS)).toEqual([]);
+  });
+});
+
+describe("dialHeartbeat", () => {
+  test("pings every two seconds until the session ends", async () => {
+    const written: DialCommand[] = [];
+    const program = Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(dialHeartbeat((command) => written.push(command)));
+      yield* TestClock.adjust(1999);
+      const beforeFirst = written.length;
+      yield* TestClock.adjust(1);
+      const afterFirst = written.length;
+      yield* TestClock.adjust(4000);
+      const afterThree = written.length;
+      yield* Fiber.interrupt(fiber);
+      yield* TestClock.adjust(10000);
+      return { beforeFirst, afterFirst, afterThree };
+    });
+    const counts = await Effect.runPromise(program.pipe(Effect.provide(TestClock.layer())));
+    expect(counts).toEqual({ beforeFirst: 0, afterFirst: 1, afterThree: 3 });
+    expect(written).toEqual([{ t: "ping" }, { t: "ping" }, { t: "ping" }]);
   });
 });
 
