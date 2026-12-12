@@ -2,7 +2,8 @@ import { describe, expect, mock, test } from "bun:test";
 
 mock.module("react-native", () => ({
   NativeModules: {},
-  Platform: { OS: "android" },
+  Platform: { OS: "ios" },
+  TurboModuleRegistry: { get: () => null, getEnforcing: () => ({}) },
 }));
 
 const { ringUpdate, startVoipRings, voipToken } = await import("./pushkit");

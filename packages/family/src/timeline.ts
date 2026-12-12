@@ -12,6 +12,7 @@ import {
   UploadSource,
 } from "@unomed/react-native-matrix-sdk";
 import type { PhotoToSend } from "./media";
+import { asRecord, innerOf, localpartOf, senderNameOf, stringOrNull, tagOf } from "./profile";
 
 const DAY_MARKER_ID_PREFIX = "day:";
 const DEFAULT_PAGE_SIZE = 40;
@@ -23,7 +24,6 @@ const MESSAGE_IMAGE = "Image";
 const TEXT_MESSAGE_TAGS = new Set(["Text", "Emote", "Notice"]);
 const SEND_STATE_NOT_SENT_YET = "NotSentYet";
 const SEND_STATE_SENDING_FAILED = "SendingFailed";
-const PROFILE_READY = "Ready";
 
 const DIFF_APPEND = "Append";
 const DIFF_CLEAR = "Clear";
@@ -37,8 +37,6 @@ const DIFF_REMOVE = "Remove";
 const DIFF_TRUNCATE = "Truncate";
 const DIFF_RESET = "Reset";
 
-const USER_ID_PREFIX = "@";
-const USER_ID_SEPARATOR = ":";
 const NOTHING_READ: ReadonlySet<string> = new Set<string>();
 
 export type DeliveryState = "pending" | "sent" | "read";
@@ -83,18 +81,6 @@ export type TimelineEntry = {
   readByOthers: boolean;
   sourceJson: string | null;
 };
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
-
-const tagOf = (value: unknown): string | null => {
-  const tag = asRecord(value)?.tag;
-  return typeof tag === "string" ? tag : null;
-};
-
-const innerOf = (value: unknown): Record<string, unknown> | null => asRecord(asRecord(value)?.inner);
-
-const stringOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
 const numberOrNull = (value: unknown): number | null => {
   if (typeof value === "bigint") return Number(value);
@@ -165,18 +151,6 @@ export const sendStateOf = (value: unknown): SendState => {
   if (tag === SEND_STATE_NOT_SENT_YET) return "pending";
   if (tag === SEND_STATE_SENDING_FAILED) return "failed";
   return "sent";
-};
-
-export const localpartOf = (userId: string): string => {
-  const withoutPrefix = userId.startsWith(USER_ID_PREFIX) ? userId.slice(USER_ID_PREFIX.length) : userId;
-  const separator = withoutPrefix.indexOf(USER_ID_SEPARATOR);
-  return separator === -1 ? withoutPrefix : withoutPrefix.slice(0, separator);
-};
-
-export const senderNameOf = (userId: string, profile: unknown): string => {
-  if (tagOf(profile) !== PROFILE_READY) return localpartOf(userId);
-  const displayName = stringOrNull(innerOf(profile)?.displayName);
-  return displayName === null || displayName.length === 0 ? localpartOf(userId) : displayName;
 };
 
 export const receiptUserIdsOf = (receipts: unknown): string[] => {
@@ -492,3 +466,5 @@ export const openTimeline = async (
     },
   };
 };
+
+export { localpartOf, senderNameOf };

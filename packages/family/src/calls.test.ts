@@ -12,7 +12,9 @@ mock.module("@unomed/react-native-matrix-sdk", () => ({
 }));
 
 mock.module("react-native", () => ({
+  NativeModules: {},
   Platform: { OS: "ios" },
+  TurboModuleRegistry: { get: () => null, getEnforcing: () => ({}) },
 }));
 
 type CallKeepListener = (event: { callUUID: string }) => void;

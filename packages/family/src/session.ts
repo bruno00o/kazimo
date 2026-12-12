@@ -9,7 +9,7 @@ import type {
 } from "@unomed/react-native-matrix-sdk";
 import { UNAUTHORIZED, UnauthorizedError } from "./http";
 import type { MatrixHandle } from "./matrix";
-import { senderNameOf } from "./timeline";
+import { senderNameOf } from "./profile";
 
 export type Identity = {
   userId: string;
