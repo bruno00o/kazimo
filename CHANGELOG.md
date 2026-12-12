@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.2.0](https://github.com/bruno00o/kazimo/compare/v0.1.0...v0.2.0) (2026-12-12)
+
+
+### Features
+
+* dial wheel and buttons drive the kiosk call states ([bbae7ce](https://github.com/bruno00o/kazimo/commit/bbae7ce3df45d86fa715ed06db8dc55fe33287c4))
+* dial wheel browses family faces and calls the chosen one ([54c9a0c](https://github.com/bruno00o/kazimo/commit/54c9a0cf76f0293376b24c31204a3cc76390d0a0))
+* **dial:** the dial shows each person's colour, sleeps with the screen and blanks when the daemon goes quiet ([69e7be1](https://github.com/bruno00o/kazimo/commit/69e7be1bd0204f57541799731ff52ba6d89435da))
+* **family:** a new kazimo look with the frame pinned first, coloured people, calm sign in and a dev gallery of every screen ([bdf3c0a](https://github.com/bruno00o/kazimo/commit/bdf3c0a9f1c8b82a7a5695868b51a2e54ef92c65))
+* **kazimod:** speech accepts raw audio from openai-compatible servers ([59457a1](https://github.com/bruno00o/kazimo/commit/59457a1657f710ddb6acc66d8f7e03dbf5607e39))
+* **kazimod:** web search goes through searxng when configured ([b4a3c12](https://github.com/bruno00o/kazimo/commit/b4a3c120d0f2b6b91c209f1e41c8f6b08621ea5d))
+* **kiosk:** magenta stops a playing voice ([47ef4b6](https://github.com/bruno00o/kazimo/commit/47ef4b6e7099c26114af9ca0ae05758d73487291))
+* **kiosk:** the dial names the person, shows their place among the faces and follows the listening window ([d353854](https://github.com/bruno00o/kazimo/commit/d35385453dd6afc34650d34c766ca7aaa2ba412d))
+* **kiosk:** the frame wears the marinha look and each person keeps their own colour on the screen and the dial ([4102518](https://github.com/bruno00o/kazimo/commit/410251846b5410eccac9da90113ee07551cb9ed7))
+* mmwave radar presence drives screen wake, auto-answer and announcements ([ed1369f](https://github.com/bruno00o/kazimo/commit/ed1369f8edfb6df4c66aa769977587435cd2d4ba))
+
+
+### Bug Fixes
+
+* call screen ends when the last remote participant leaves ([02dd109](https://github.com/bruno00o/kazimo/commit/02dd109f3ebc083bb8275c39d4ac2e7d29abf8d7))
+* **family:** renaming a frame contact keeps their colour ([3dbe05c](https://github.com/bruno00o/kazimo/commit/3dbe05c36d97fced428b073164ff72aff9e6360f))
+* **kazimod:** a bare wake word listens again instead of reaching the agent ([2c5a2a3](https://github.com/bruno00o/kazimo/commit/2c5a2a3ac3fa4c2b8a72ca38e4fc055eb8f7c48c))
+* **kazimod:** a dead daemon restarts on its own while the browser keeps running ([0c8446f](https://github.com/bruno00o/kazimo/commit/0c8446f72f3ff2358bd34520c1bb0611009a423b))
+* **kazimod:** calls close the conversation and no follow-up opens after them ([6b8f705](https://github.com/bruno00o/kazimo/commit/6b8f705226e8fe4ce6ff9704ae388008d648032e))
+* **kazimod:** capture debug file is off by default and private ([ac65060](https://github.com/bruno00o/kazimo/commit/ac65060720ce759b810d4d0f7e6f536dd4d844bd))
+* **kazimod:** sound annotations in transcripts no longer reach the agent ([9544bb4](https://github.com/bruno00o/kazimo/commit/9544bb4a2436f305241514377e301412512790d7))
+* **kazimod:** spoken replies no longer contain emojis ([f45043e](https://github.com/bruno00o/kazimo/commit/f45043e89b0e0185647e14192527b8b43c38091d))
+* **kazimod:** the assistant tells the local time, keeps the home weather, ignores noise, closes on goodbye and reads every message back before sending ([ee46d23](https://github.com/bruno00o/kazimo/commit/ee46d23df93a96c9c91cce00e26294f7e18c48fa))
+* **kazimod:** the daemon exits promptly when asked to stop ([0e20a44](https://github.com/bruno00o/kazimo/commit/0e20a44ab653ebab5beceb77524e1012e2575185))
+* **kazimod:** wake word loudness gate covers the whole word ([c6581ed](https://github.com/bruno00o/kazimo/commit/c6581edbd9afbc2b7c725b7745ad0623a387ea9e))
+* **kazimod:** wake word stops spinning the cpu ([e73d591](https://github.com/bruno00o/kazimo/commit/e73d5919f11d9ba13e568d6f87019102cc4a9541))
+* **kazimod:** weather stays at the device when the model sends a null place ([6975c37](https://github.com/bruno00o/kazimo/commit/6975c373d52657bc3984a4939ef5304d6cb418a5))
+* **kazimod:** web search prefers tavily and falls back to searxng ([4b363eb](https://github.com/bruno00o/kazimo/commit/4b363ebbce6267578f8d53318b9aead793774fd1))
+* kiosk bridge sink survives overlapping websocket connections ([3d6477f](https://github.com/bruno00o/kazimo/commit/3d6477f901749ffc4bc268f2066e9cb8b6b0b12c))
+* **kiosk:** a boot without network no longer shows the pairing screen ([06b3f8e](https://github.com/bruno00o/kazimo/commit/06b3f8e34b6a9c37fec5fc16def99674e539e724))
+* **kiosk:** a magenta hangup always frees the call so later calls ring again ([eb35ed9](https://github.com/bruno00o/kazimo/commit/eb35ed9bdcbd08c16295185998f039889bd09c7a))
+* **kiosk:** all screens go dark at night ([988d1a0](https://github.com/bruno00o/kazimo/commit/988d1a0936d6a98857e0e539b77813ebe442fcb8))
+* **kiosk:** center a2ui columns and left-align steps ([b44e173](https://github.com/bruno00o/kazimo/commit/b44e1739f73979960b8a899f0de8c150dd9e6077))
+* **kiosk:** degraded screen drops raw reason and family claim ([fe8be8e](https://github.com/bruno00o/kazimo/commit/fe8be8e9c598ac5f08b130f5d03ece4165c20ea3))
+* **kiosk:** microphone is captured without browser audio processing ([29e00fa](https://github.com/bruno00o/kazimo/commit/29e00fa8dc9de9c7ddbfd665c86c10649745ae8a))
+* **kiosk:** raise ring and earcon levels ([f7bb0c7](https://github.com/bruno00o/kazimo/commit/f7bb0c7c78cca69488959155fa32106862d762d6))
+
 ## 0.1.0 (2026-08-27)
 
 
