@@ -63,6 +63,8 @@ const {
   normalizeHomeserver,
   oauthSessionDataOf,
   persistRotatedTokens,
+  CLIENT_URI,
+  OAUTH_SCHEME,
   REDIRECT_URI,
   refreshSession,
   registerClient,
@@ -186,8 +188,13 @@ describe("scopes", () => {
 });
 
 describe("redirect uri", () => {
-  test("uses the app scheme callback", () => {
-    expect(REDIRECT_URI).toBe("kazimo://oidc/callback");
+  test("uses the reverse domain scheme callback", () => {
+    expect(REDIRECT_URI).toBe("io.github.bruno00o.kazimo:/oidc/callback");
+  });
+
+  test("scheme starts with the reversed client uri host, as MAS requires for native clients", () => {
+    const reversedHost = new URL(CLIENT_URI).hostname.split(".").reverse().join(".");
+    expect(OAUTH_SCHEME.startsWith(reversedHost)).toBe(true);
   });
 });
 
@@ -260,9 +267,9 @@ describe("client registration", () => {
     expect(call?.init.method).toBe("POST");
     expect(JSON.parse(String(call?.init.body))).toEqual({
       client_name: "Kazimo",
-      client_uri: "https://github.com/bruno00o/kazimo",
+      client_uri: "https://bruno00o.github.io/kazimo",
       application_type: "native",
-      redirect_uris: ["kazimo://oidc/callback"],
+      redirect_uris: ["io.github.bruno00o.kazimo:/oidc/callback"],
       response_types: ["code"],
       grant_types: ["authorization_code", "refresh_token"],
       token_endpoint_auth_method: "none",

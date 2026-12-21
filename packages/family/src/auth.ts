@@ -62,18 +62,19 @@ export class SignInCancelledError extends Error {
   }
 }
 
-const APP_SCHEME = "kazimo";
+export const CLIENT_URI = "https://bruno00o.github.io/kazimo";
+export const OAUTH_SCHEME = "io.github.bruno00o.kazimo";
 const REDIRECT_PATH = "oidc/callback";
-const NATIVE_REDIRECT_URI = `${APP_SCHEME}://${REDIRECT_PATH}`;
+const NATIVE_REDIRECT_URI = `${OAUTH_SCHEME}:/${REDIRECT_PATH}`;
 export const REDIRECT_URI = makeRedirectUri({
   native: NATIVE_REDIRECT_URI,
-  scheme: APP_SCHEME,
+  scheme: OAUTH_SCHEME,
   path: REDIRECT_PATH,
 });
 
 const CLIENT_METADATA = {
   client_name: "Kazimo",
-  client_uri: "https://github.com/bruno00o/kazimo",
+  client_uri: CLIENT_URI,
   application_type: "native",
   redirect_uris: [REDIRECT_URI],
   response_types: ["code"],
@@ -84,7 +85,6 @@ const MATRIX_API_SCOPE = "urn:matrix:client:api:*";
 const MATRIX_DEVICE_SCOPE_PREFIX = "urn:matrix:client:device:";
 const SESSION_KEY = "kazimo.session";
 const DEVICE_ID_KEY = "kazimo.device";
-const CLIENT_ID_KEY_PREFIX = "kazimo.oauth.client.";
 const DEVICE_ID_LENGTH = 10;
 const DEVICE_ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const DEVICE_ID_ENTROPY_BYTES = DEVICE_ID_LENGTH * 2;
@@ -317,15 +317,9 @@ export const registerClient = async (metadata: AuthMetadata): Promise<string> =>
   return body.client_id;
 };
 
-const ensureClientId = async (metadata: AuthMetadata): Promise<string> => {
+const clientIdFor = (metadata: AuthMetadata): Promise<string> => {
   const configured = readOidcClientId();
-  if (configured) return configured;
-  const key = `${CLIENT_ID_KEY_PREFIX}${metadata.issuer}`;
-  const registered = await secureStore.get(key);
-  if (registered) return registered;
-  const clientId = await registerClient(metadata);
-  await secureStore.set(key, clientId);
-  return clientId;
+  return configured ? Promise.resolve(configured) : registerClient(metadata);
 };
 
 const ensureDeviceId = async (): Promise<string> => {
@@ -340,7 +334,7 @@ export const signIn = async (homeserverInput: string): Promise<StoredSession> =>
   const homeserver = normalizeHomeserver(homeserverInput);
   const metadata = await discoverAuth(homeserver);
   const discovery = discoveryDocumentOf(metadata);
-  const clientId = await ensureClientId(metadata);
+  const clientId = await clientIdFor(metadata);
   const deviceId = await ensureDeviceId();
   const request = new AuthRequest({
     clientId,
