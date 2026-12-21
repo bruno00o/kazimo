@@ -1,5 +1,5 @@
 import type { A2uiNode, ActivitySummary, KioskState, Person, PersonTint, PhotoRef } from "@kazimo/shared";
-import { tokens } from "@kazimo/shared";
+import { ENROLL_SECRET_BYTES, enrollQrPayload, pairingQrPayload, tokens } from "@kazimo/shared";
 import { EarOff } from "lucide-react";
 import { StrictMode, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -127,6 +127,13 @@ const FORCED: Record<string, KioskState> = {
 
 const PAIRING_FIXTURE = { userId: "@kazimo:example.org", code: "K7M2QRVX" };
 
+const ENROLL_FIXTURE = enrollQrPayload({
+  deviceId: "KZ7M3Q9X2A",
+  publicKey: new Uint8Array(32).fill(7),
+  secret: new Uint8Array(ENROLL_SECRET_BYTES).fill(9),
+  addresses: ["192.168.1.23:8790"],
+});
+
 const MAX_LAYERS = 3;
 
 function FadeStack({ state, night }: { state: KioskState; night: boolean }) {
@@ -232,9 +239,23 @@ function App() {
   const fixture = useMemo(() => withFixtureFocus(FORCED[forced ?? ""] ?? IDLE, fixtureFocus), [fixtureFocus]);
   if (forced === "gallery") return <GalleryScreen />;
   if (forced === "pairing")
-    return <PairingScreen userId={PAIRING_FIXTURE.userId} code={PAIRING_FIXTURE.code} night={night} />;
+    return (
+      <PairingScreen
+        payload={pairingQrPayload(PAIRING_FIXTURE.userId, PAIRING_FIXTURE.code)}
+        code={PAIRING_FIXTURE.code}
+        night={night}
+      />
+    );
+  if (forced === "enroll") return <PairingScreen payload={ENROLL_FIXTURE} code={null} night={night} />;
+  if (config?.enrollment) return <PairingScreen payload={config.enrollment.qr} code={null} night={night} />;
   if (config?.pairing && paired === false)
-    return <PairingScreen userId={config.userId} code={config.pairing.code} night={night} />;
+    return (
+      <PairingScreen
+        payload={pairingQrPayload(config.userId, config.pairing.code)}
+        code={config.pairing.code}
+        night={night}
+      />
+    );
   const shown = forced ? (state.kind === "assistant" ? state : fixture) : state;
   const nightShown = night || forced === "night";
   const veiled = shown.kind === "idle" && forced !== "night" && screenAsleep(night, presence);

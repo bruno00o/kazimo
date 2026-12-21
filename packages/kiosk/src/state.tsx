@@ -1,6 +1,7 @@
 import type { DialListenState, KioskConfig, KioskState, Presence, WeatherSummary } from "@kazimo/shared";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { type AgentHandle, startAgent } from "./agent";
+import { enrollmentFlipped } from "./enrollment";
 import { startKiosk } from "./matrix/controller";
 
 const NOISY_HINT_MS = 4000;
@@ -60,15 +61,24 @@ export function KioskStateProvider({ children }: { children: ReactNode }) {
     noisyTimer.current = setTimeout(() => setNoisy(false), NOISY_HINT_MS);
   }, []);
 
+  const bootConfig = useRef<KioskConfig | null>(null);
+
+  const adoptConfig = useCallback((next: KioskConfig) => {
+    if (enrollmentFlipped(bootConfig.current, next)) {
+      location.reload();
+      return;
+    }
+    bootConfig.current ??= next;
+    setConfig(next);
+    if (!forcedLang) setLang(next.lang);
+  }, []);
+
   useEffect(() => {
     fetch("/api/config")
       .then((r) => r.json() as Promise<KioskConfig>)
-      .then((c) => {
-        setConfig(c);
-        if (!forcedLang) setLang(c.lang);
-      })
+      .then(adoptConfig)
       .catch(() => {});
-  }, []);
+  }, [adoptConfig]);
 
   const showListen = useCallback((s: DialListenState, followup: boolean) => {
     setVoice({ s, followup, at: performance.now() });
@@ -91,6 +101,8 @@ export function KioskStateProvider({ children }: { children: ReactNode }) {
         onDial: () => {},
         onVoicePlaying: () => {},
         onListen: showListen,
+        onConfig: () => {},
+        onLang: () => {},
       });
       return agent.stop;
     }
@@ -112,6 +124,8 @@ export function KioskStateProvider({ children }: { children: ReactNode }) {
       announce: (announcement) => agent?.sendAnnounce(announcement),
       stopVoice: () => void agent?.stopVoice(),
       reportFault: (reason) => agent?.sendFault(reason),
+      reportSettings: (settings) => agent?.sendFrameSettings(settings),
+      finishBootstrap: () => agent?.sendBootstrapDone(),
     });
     agent = startAgent({
       onAssistant: handle.showAssistant,
@@ -135,12 +149,17 @@ export function KioskStateProvider({ children }: { children: ReactNode }) {
       onDial: handle.dialEvent,
       onVoicePlaying: handle.setVoicePlaying,
       onListen: showListen,
+      onConfig: adoptConfig,
+      onLang: (next) => {
+        handle.setLang(next);
+        if (!forcedLang) setLang(next);
+      },
     });
     return () => {
       agent?.stop();
       handle.stop();
     };
-  }, [showNoisy, showListen]);
+  }, [showNoisy, showListen, adoptConfig]);
 
   return (
     <StateCtx.Provider

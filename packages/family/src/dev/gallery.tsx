@@ -17,7 +17,9 @@ import {
 } from "../screens/call";
 import { ChatView } from "../screens/chat";
 import { type ConversationsHandlers, ConversationsView } from "../screens/conversations";
+import { EnrollFailureView, EnrollFindingView, EnrollProgressView, EnrollSetupView } from "../screens/enroll";
 import { FrameView } from "../screens/frame";
+import { LanguageSheet } from "../screens/language-picker";
 import { ConnectionErrorView, LaunchView } from "../screens/launch";
 import { NewConversationView } from "../screens/new-conversation";
 import { NotificationsPrimerView } from "../screens/notifications-primer";
@@ -477,6 +479,64 @@ const ENTRIES: Entry[] = [
     render: () => <PairDoneView frameName={FRAME_NAME} onDone={ignore} />,
   },
   {
+    id: "enroll-finding",
+    presentation: "modal",
+    title: "Setup, finding the frame",
+    render: () => <EnrollFindingView onCancel={ignore} />,
+  },
+  {
+    id: "enroll-setup",
+    presentation: "modal",
+    title: "Setup, name and language",
+    render: () => (
+      <EnrollSetupView
+        name={FRAME_NAME}
+        lang="pt-PT"
+        onName={ignore}
+        onLang={ignore}
+        onCancel={ignore}
+        onSubmit={ignore}
+      />
+    ),
+  },
+  {
+    id: "enroll-progress",
+    presentation: "modal",
+    title: "Setup, in progress",
+    render: () => <EnrollProgressView stage="sending" frameName={FRAME_NAME} />,
+  },
+  {
+    id: "enroll-lan",
+    presentation: "modal",
+    title: "Setup, frame not found",
+    render: () => (
+      <EnrollFailureView failure="lan-unreachable" onRetry={ignore} onSettings={ignore} onClose={ignore} />
+    ),
+  },
+  {
+    id: "enroll-no-admin",
+    presentation: "modal",
+    title: "Setup, server refuses",
+    render: () => (
+      <EnrollFailureView failure="no-admin-api" onRetry={null} onSettings={null} onClose={ignore} />
+    ),
+  },
+  {
+    id: "enroll-done",
+    title: "Setup, done",
+    render: () => (
+      <PairDoneView frameName={FRAME_NAME} title={t.enrollDone} body={t.enrollDoneLater} onDone={ignore} />
+    ),
+  },
+  {
+    id: "frame-language",
+    presentation: "sheet",
+    title: "The frame, language",
+    render: () => (
+      <LanguageSheet selected="pt-PT" pending={false} failure={null} onSelect={ignore} onClose={ignore} />
+    ),
+  },
+  {
     id: "frame",
     header: true,
     title: "The frame",
@@ -489,7 +549,12 @@ const ENTRIES: Entry[] = [
         editing={false}
         failure={null}
         sheet={null}
+        language="pt-PT"
+        languageSheet={null}
         handlers={{
+          onLanguage: ignore,
+          onLanguageSelect: ignore,
+          onLanguageClose: ignore,
           onToggleEdit: ignore,
           onAddContact: ignore,
           onAddAdmin: ignore,

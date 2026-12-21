@@ -6,7 +6,13 @@ import {
   contactStateKeyOf,
   FRAME_EVENT_TYPE,
   type FrameContact,
+  type FrameLanguage,
+  type FrameSettings,
+  frameSettingsOf,
+  frameSettingsWith,
   frameStatusOf,
+  SETTINGS_EVENT_TYPE,
+  SETTINGS_STATE_KEY,
 } from "@kazimo/shared";
 import type { ClientLike } from "@unomed/react-native-matrix-sdk";
 import { authorizedFetch } from "./http";
@@ -370,4 +376,105 @@ export const frameScopeOf = (access: FrameAccess): FrameScope => ({
 export const profileName = async (client: ClientLike, userId: string): Promise<string> => {
   const profile = await client.getProfile(userId).catch(() => null);
   return profile?.displayName ?? "";
+};
+
+export const settingsOf = (payload: unknown): FrameSettings =>
+  frameSettingsOf(
+    stateEventsOf(payload).find(
+      (event) => event.type === SETTINGS_EVENT_TYPE && event.stateKey === SETTINGS_STATE_KEY,
+    )?.content,
+  );
+
+export const frameSettings = async (client: ClientLike, controlRoomId: string): Promise<FrameSettings> =>
+  settingsOf(await roomState(client, controlRoomId));
+
+export const setFrameLanguage = async (
+  client: ClientLike,
+  controlRoomId: string,
+  lang: FrameLanguage,
+): Promise<void> => {
+  const previous = await existingRoomStateContent(
+    client,
+    controlRoomId,
+    SETTINGS_EVENT_TYPE,
+    SETTINGS_STATE_KEY,
+  );
+  await putRoomState(
+    client,
+    controlRoomId,
+    SETTINGS_EVENT_TYPE,
+    SETTINGS_STATE_KEY,
+    frameSettingsWith(previous, { lang }),
+  );
+};
+
+export const controlLinkFrom = (
+  roomId: string,
+  payload: unknown,
+  me: string,
+  frameUserId: string,
+): FrameLink | null => {
+  const link = frameLinkFromState(roomId, payload, me);
+  return link?.frameUserId === frameUserId ? link : null;
+};
+
+const INVITE_POLL_MS = 1500;
+
+const pause = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+const invitedRoomsFrom = async (client: ClientLike, frameUserId: string): Promise<string[]> => {
+  const { Membership } = await sdk();
+  const invited = client.rooms().filter((room) => room.membership() === Membership.Invited);
+  const ids: string[] = [];
+  for (const room of invited) {
+    const info = await room.roomInfo().catch(() => null);
+    if (info?.inviter?.userId === frameUserId && !info.isDirect) ids.push(room.id());
+  }
+  return ids;
+};
+
+const tryControlInvite = async (
+  client: ClientLike,
+  roomId: string,
+  frameUserId: string,
+): Promise<FrameLink | null> => {
+  const joined = await client
+    .joinRoomById(roomId)
+    .then(() => true)
+    .catch(() => false);
+  if (!joined) return null;
+  const state = await roomState(client, roomId).catch(() => null);
+  const link = state === null ? null : controlLinkFrom(roomId, state, client.userId(), frameUserId);
+  if (!link) {
+    await client
+      .getRoom(roomId)
+      ?.leave()
+      .catch(() => undefined);
+    return null;
+  }
+  await linkFrame(client, link);
+  return link;
+};
+
+export const acceptFrameControlInvite = async (
+  client: ClientLike,
+  frameUserId: string,
+  timeoutMs: number,
+  now: () => number = Date.now,
+): Promise<FrameLink | null> => {
+  const deadline = now() + timeoutMs;
+  const tried = new Set<string>();
+  while (now() < deadline) {
+    for (const roomId of await invitedRoomsFrom(client, frameUserId).catch(() => [])) {
+      if (tried.has(roomId)) continue;
+      tried.add(roomId);
+      const link = await tryControlInvite(client, roomId, frameUserId);
+      if (link) return link;
+    }
+    await pause(INVITE_POLL_MS);
+  }
+  return null;
 };

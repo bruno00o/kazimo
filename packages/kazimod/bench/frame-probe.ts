@@ -3,6 +3,7 @@ import { Agent } from "../src/agent";
 import { speak, transcribe } from "../src/ai";
 import { KioskBridge } from "../src/bridge";
 import { daemonConfig } from "../src/config";
+import { FrameLanguageService } from "../src/language";
 
 const DETAIL_MAX_CHARS = 240;
 const MODELS_TIMEOUT_MS = 10_000;
@@ -112,7 +113,9 @@ if (audio) {
   report("stt", false, 0, "skipped: no synthesised audio");
 }
 
-const runtime = ManagedRuntime.make(Agent.layer.pipe(Layer.provide(KioskBridge.layer)));
+const runtime = ManagedRuntime.make(
+  Agent.layer.pipe(Layer.provide(KioskBridge.layer), Layer.provide(FrameLanguageService.fromConfig)),
+);
 try {
   const { value: reply, ms } = await timed(() =>
     runtime.runPromise(Agent.use((agent) => agent.ask(QUESTIONS[lang]))),

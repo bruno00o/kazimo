@@ -1,0 +1,5 @@
+{
+  "ios": {
+    "NSLocalNetworkUsageDescription": "Kazimo busca tu marco en tu Wi-Fi para configurarlo."
+  }
+}

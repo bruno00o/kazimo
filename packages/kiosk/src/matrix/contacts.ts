@@ -9,6 +9,7 @@ import {
   type FrameContact,
   frameStatusOf,
   type PersonTint,
+  SETTINGS_EVENT_TYPE,
   type TintClaim,
   tintOfContent,
 } from "@kazimo/shared";
@@ -66,6 +67,8 @@ export const contactsToProvision = (
   existing: ReadonlyMap<string, string>,
 ): FrameContact[] => [...desired.values()].filter((contact) => !existing.has(contact.userId));
 
+export const ADMIN_ONLY_EVENTS = [CONTACT_EVENT_TYPE, SETTINGS_EVENT_TYPE] as const;
+
 export const repairedPowerLevels = (content: unknown): PowerLevelsContent | null => {
   const current: PowerLevelsContent =
     typeof content === "object" && content !== null ? (content as PowerLevelsContent) : {};
@@ -74,8 +77,12 @@ export const repairedPowerLevels = (content: unknown): PowerLevelsContent | null
     typeof currentEvents === "object" && currentEvents !== null
       ? (currentEvents as Record<string, unknown>)
       : {};
-  if (typeof events[CONTACT_EVENT_TYPE] === "number") return null;
-  return { ...current, events: { ...events, [CONTACT_EVENT_TYPE]: CONTROL_ADMIN_POWER_LEVEL } };
+  const missing = ADMIN_ONLY_EVENTS.filter((type) => typeof events[type] !== "number");
+  if (missing.length === 0) return null;
+  return {
+    ...current,
+    events: { ...events, ...Object.fromEntries(missing.map((type) => [type, CONTROL_ADMIN_POWER_LEVEL])) },
+  };
 };
 
 export const adminPresent = (memberIds: readonly string[], selfId: string): boolean =>

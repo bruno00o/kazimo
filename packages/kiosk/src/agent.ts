@@ -7,7 +7,9 @@ import type {
   DialEvent,
   DialLabelSet,
   DialListenState,
+  FrameSettings,
   HistoryMessage,
+  KioskConfig,
   PhotosResult,
   Presence,
   RingDevices,
@@ -34,6 +36,8 @@ export interface AgentCallbacks {
   onDial: (event: DialEvent) => void;
   onVoicePlaying: (playing: boolean) => void;
   onListen: (s: DialListenState, followup: boolean) => void;
+  onConfig: (config: KioskConfig) => void;
+  onLang: (lang: string) => void;
 }
 
 const startSpeech = (audio: ArrayBuffer, onFinished: () => void): VoicePlayback => {
@@ -75,6 +79,8 @@ export interface AgentHandle {
   setCallActive: (active: boolean) => void;
   stopVoice: () => boolean;
   sendFault: (reason: string) => void;
+  sendFrameSettings: (settings: FrameSettings) => void;
+  sendBootstrapDone: () => void;
 }
 
 export function startAgent(callbacks: AgentCallbacks): AgentHandle {
@@ -86,6 +92,7 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
   let lastRingDevices: RingDevices | null = null;
   let lastDialLabels: DialLabelSet | null = null;
   let lastDialScreen: boolean | null = null;
+  let lastFrameSettings: FrameSettings | null = null;
 
   const voice = createVoiceSession((message) => link.send(message), startSpeech, callbacks.onVoicePlaying);
 
@@ -105,8 +112,9 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
 
   const link = connectDaemon((message: DaemonToKiosk) => {
     if (message.type === "config") {
+      callbacks.onConfig(message.config);
       mic = message.config.mic;
-      startMic();
+      if (!message.config.enrollment) startMic();
       voice.resync();
       if (lastFault) {
         link.send({ type: "fault", reason: lastFault });
@@ -117,7 +125,9 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
       if (lastRingDevices) link.send({ type: "ring-devices", devices: lastRingDevices });
       if (lastDialLabels) link.send({ type: "dial-labels", labels: lastDialLabels });
       if (lastDialScreen !== null) link.send({ type: "dial-screen", on: lastDialScreen });
-    } else if (message.type === "assistant") callbacks.onAssistant(message.tree);
+      if (lastFrameSettings) link.send({ type: "frame-settings", settings: lastFrameSettings });
+    } else if (message.type === "lang") callbacks.onLang(message.lang);
+    else if (message.type === "assistant") callbacks.onAssistant(message.tree);
     else if (message.type === "weather") callbacks.onWeather(message.weather);
     else if (message.type === "presence") callbacks.onPresence(message.presence);
     else if (message.type === "noisy") callbacks.onNoisy();
@@ -197,6 +207,13 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
     sendFault(reason) {
       lastFault = reason;
       link.send({ type: "fault", reason });
+    },
+    sendFrameSettings(settings) {
+      lastFrameSettings = settings;
+      link.send({ type: "frame-settings", settings });
+    },
+    sendBootstrapDone() {
+      link.send({ type: "bootstrap-done" });
     },
   };
 }

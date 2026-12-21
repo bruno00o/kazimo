@@ -1,3 +1,4 @@
+import type { FrameLanguage } from "@kazimo/shared";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert } from "react-native";
@@ -6,17 +7,19 @@ import {
   demoteAdmin,
   type FrameAdmin,
   frameAdmins,
+  frameSettings,
   profileName,
   promoteAdmin,
   removeFrameContact,
   setFrameContact,
+  setFrameLanguage,
   stepDownAdmin,
 } from "../../src/frame";
 import { useFrame } from "../../src/frame-context";
 import { appStrings } from "../../src/i18n";
 import { knownPeopleOf, type Person, pickablePeople, searchPeople } from "../../src/people";
 import { defaultServerFrom, localpartOf } from "../../src/rooms";
-import { type AddSheet, type FrameMember, FrameView } from "../../src/screens/frame";
+import { type AddSheet, type FrameMember, FrameView, type LanguageSheetState } from "../../src/screens/frame";
 import { conversations } from "../../src/session";
 import { useSession } from "../../src/session-context";
 
@@ -41,6 +44,8 @@ export default function FrameAdminScreen() {
   const [sheetFailure, setSheetFailure] = useState<string | null>(null);
   const [known, setKnown] = useState<Person[]>([]);
   const [found, setFound] = useState<Person[]>([]);
+  const [language, setLanguage] = useState<FrameLanguage | null>(null);
+  const [languageSheet, setLanguageSheet] = useState<LanguageSheetState | null>(null);
   const link = frame.link;
   const defaultServer = useMemo(() => defaultServerFrom(homeserver) ?? "", [homeserver]);
 
@@ -62,6 +67,36 @@ export default function FrameAdminScreen() {
   useEffect(() => {
     void reloadAdmins();
   }, [reloadAdmins]);
+
+  useEffect(() => {
+    if (!link) return;
+    let cancelled = false;
+    void frameSettings(client, link.controlRoomId)
+      .then((settings) => {
+        if (!cancelled) setLanguage(settings.lang);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [client, link]);
+
+  const chooseLanguage = useCallback(
+    async (lang: FrameLanguage) => {
+      if (!link || languageSheet?.pending) return;
+      const previous = language;
+      setLanguage(lang);
+      setLanguageSheet({ pending: true, failure: null });
+      try {
+        await setFrameLanguage(client, link.controlRoomId, lang);
+        setLanguageSheet({ pending: false, failure: null });
+      } catch {
+        setLanguage(previous);
+        setLanguageSheet({ pending: false, failure: t.frameLanguageFailed });
+      }
+    },
+    [client, language, languageSheet?.pending, link],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -241,7 +276,12 @@ export default function FrameAdminScreen() {
       editing={editing}
       failure={failure}
       sheet={sheetModel}
+      language={language}
+      languageSheet={languageSheet}
       handlers={{
+        onLanguage: () => setLanguageSheet({ pending: false, failure: null }),
+        onLanguageSelect: (lang) => void chooseLanguage(lang),
+        onLanguageClose: () => setLanguageSheet(null),
         onToggleEdit: () => setEditing((current) => !current),
         onAddContact: () => openSheet("contact"),
         onAddAdmin: () => openSheet("admin"),

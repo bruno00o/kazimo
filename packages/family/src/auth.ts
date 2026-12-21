@@ -1,3 +1,4 @@
+import { DEVICE_ID_ENTROPY_BYTES, deviceIdFrom } from "@kazimo/shared";
 import type { ClientSessionDelegate, Session as SdkSession } from "@unomed/react-native-matrix-sdk";
 import {
   AuthRequest,
@@ -15,6 +16,7 @@ import {
 import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 import { readOidcClientId } from "./env";
+import { AdminAuthorizationCancelled, AdminAuthorizationRefused } from "./mas-admin";
 import { whoami } from "./session";
 
 export type AuthMetadata = {
@@ -85,9 +87,8 @@ const MATRIX_API_SCOPE = "urn:matrix:client:api:*";
 const MATRIX_DEVICE_SCOPE_PREFIX = "urn:matrix:client:device:";
 const SESSION_KEY = "kazimo.session";
 const LEGACY_DEVICE_ID_KEY = "kazimo.device";
-const DEVICE_ID_LENGTH = 10;
-const DEVICE_ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-const DEVICE_ID_ENTROPY_BYTES = DEVICE_ID_LENGTH * 2;
+export const MAS_ADMIN_SCOPE = "urn:mas:admin";
+const ADMIN_REFUSAL_CODES = new Set(["access_denied", "admin-scope-not-allowed", "invalid_scope"]);
 const SECONDS_TO_MS = 1000;
 export const EXPIRY_MARGIN_MS = 60 * SECONDS_TO_MS;
 const AUTH_METADATA_PATHS = [
@@ -144,16 +145,7 @@ export const generateScope = (deviceId: string): string =>
 
 export const scopesFor = (deviceId: string): string[] => generateScope(deviceId).split(" ");
 
-export const deviceIdFrom = (randomBytes: Uint8Array): string => {
-  const largestUnbiasedByte = 256 - (256 % DEVICE_ID_ALPHABET.length);
-  let id = "";
-  for (const byte of randomBytes) {
-    if (id.length === DEVICE_ID_LENGTH) break;
-    if (byte < largestUnbiasedByte) id += DEVICE_ID_ALPHABET[byte % DEVICE_ID_ALPHABET.length];
-  }
-  if (id.length < DEVICE_ID_LENGTH) throw new Error("not enough entropy for a device id");
-  return id;
-};
+export { deviceIdFrom };
 
 export type TokenGrant = Pick<TokenResponse, "accessToken" | "refreshToken" | "expiresIn"> & {
   issuedAt?: number;
@@ -397,4 +389,56 @@ export const signOut = async (session: StoredSession): Promise<void> => {
     { revocationEndpoint: session.revocationEndpoint },
   ).catch(() => undefined);
   await clearSession();
+};
+
+export type AdminGrant = { issuer: string; accessToken: string; revoke: () => Promise<void> };
+
+export const isAdminRefusal = (code: string | undefined): boolean =>
+  code !== undefined && ADMIN_REFUSAL_CODES.has(code);
+
+export const authorizeAdmin = async (homeserver: string): Promise<AdminGrant> => {
+  const metadata = await discoverAuth(normalizeHomeserver(homeserver));
+  const discovery = discoveryDocumentOf(metadata);
+  const stored = await loadSession().catch(() => null);
+  const clientId = stored?.issuer === metadata.issuer ? stored.clientId : await clientIdFor(metadata);
+  const request = new AuthRequest({
+    clientId,
+    redirectUri: REDIRECT_URI,
+    scopes: [MAS_ADMIN_SCOPE],
+    responseType: ResponseType.Code,
+    codeChallengeMethod: CodeChallengeMethod.S256,
+    usePKCE: true,
+  });
+  const result = await request.promptAsync(discovery, { preferEphemeralSession: true });
+  if (result.type === "error") {
+    const code = result.params.error ?? result.errorCode ?? undefined;
+    if (isAdminRefusal(code)) throw new AdminAuthorizationRefused();
+    throw result.error ?? new Error(code ?? "authorization failed");
+  }
+  if (result.type !== "success") throw new AdminAuthorizationCancelled();
+  const code = result.params.code;
+  if (!code) throw new Error("authorization code missing");
+  if (!request.codeVerifier) throw new Error("PKCE verifier missing");
+  const tokens = await exchangeCodeAsync(
+    {
+      clientId,
+      code,
+      redirectUri: REDIRECT_URI,
+      extraParams: { code_verifier: request.codeVerifier },
+    },
+    discovery,
+  );
+  const revoke = async () => {
+    const pending = [{ token: tokens.accessToken, tokenTypeHint: TokenTypeHint.AccessToken }];
+    if (tokens.refreshToken)
+      pending.push({ token: tokens.refreshToken, tokenTypeHint: TokenTypeHint.RefreshToken });
+    await Promise.all(
+      pending.map((entry) =>
+        revokeAsync({ clientId, ...entry }, { revocationEndpoint: metadata.revocation_endpoint }).catch(
+          () => undefined,
+        ),
+      ),
+    );
+  };
+  return { issuer: metadata.issuer, accessToken: tokens.accessToken, revoke };
 };

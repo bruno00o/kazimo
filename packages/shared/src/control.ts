@@ -48,3 +48,61 @@ export const contactContentWithTint = (content: unknown, tint: PersonTint): Cont
   ...(typeof content === "object" && content !== null ? (content as ContactContent) : {}),
   tint,
 });
+
+export const SETTINGS_EVENT_TYPE = "dev.kazimo.settings";
+export const SETTINGS_STATE_KEY = "";
+
+export const FRAME_LANGUAGES = ["en", "fr-FR", "pt-PT", "es-ES"] as const;
+export type FrameLanguage = (typeof FRAME_LANGUAGES)[number];
+export const DEFAULT_FRAME_LANGUAGE: FrameLanguage = "en";
+
+export const FRAME_LANGUAGE_NAMES: Record<FrameLanguage, string> = {
+  en: "English",
+  "fr-FR": "Français",
+  "pt-PT": "Português (Portugal)",
+  "es-ES": "Español",
+};
+
+export const isFrameLanguage = (value: unknown): value is FrameLanguage =>
+  typeof value === "string" && (FRAME_LANGUAGES as readonly string[]).includes(value);
+
+export const frameLanguageOf = (tag: string): FrameLanguage => {
+  if (isFrameLanguage(tag)) return tag;
+  const base = tag.split("-")[0]?.toLowerCase() ?? "";
+  return FRAME_LANGUAGES.find((lang) => lang.split("-")[0] === base) ?? DEFAULT_FRAME_LANGUAGE;
+};
+
+export interface FrameSettingsContent {
+  lang?: string;
+  wakeWord?: unknown;
+}
+
+export interface FrameSettings {
+  lang: FrameLanguage | null;
+}
+
+export const NO_FRAME_SETTINGS: FrameSettings = { lang: null };
+
+export const frameSettingsOf = (content: unknown): FrameSettings => {
+  if (typeof content !== "object" || content === null || Array.isArray(content)) return NO_FRAME_SETTINGS;
+  const lang = (content as FrameSettingsContent).lang;
+  return { lang: isFrameLanguage(lang) ? lang : null };
+};
+
+export const frameSettingsWith = (
+  content: unknown,
+  patch: Partial<FrameSettings>,
+): Record<string, unknown> => {
+  const current =
+    typeof content === "object" && content !== null && !Array.isArray(content)
+      ? (content as Record<string, unknown>)
+      : {};
+  const next: Record<string, unknown> = { ...current };
+  if (patch.lang !== undefined) {
+    if (patch.lang === null) delete next.lang;
+    else next.lang = patch.lang;
+  }
+  return next;
+};
+
+export const frameSettingsEqual = (a: FrameSettings, b: FrameSettings): boolean => a.lang === b.lang;

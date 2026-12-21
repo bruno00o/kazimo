@@ -3,6 +3,7 @@ import type { Contact, DaemonToKiosk } from "@kazimo/shared";
 import { ConfigProvider, Effect, Layer, Stream } from "effect";
 import { KioskBridge } from "./bridge";
 import type { AgentConfig } from "./config";
+import { FrameLanguageService } from "./language";
 import { makeOutbox, type Outbox } from "./outbox";
 import {
   AgentToolkit,
@@ -151,6 +152,7 @@ describe("the Weather tool", () => {
         Effect.provide(
           AgentToolkitLayer.pipe(
             Layer.provide(KioskBridge.layer),
+            Layer.provide(FrameLanguageService.fromConfig),
             Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
           ),
         ),
@@ -289,6 +291,7 @@ describe("the message tools", () => {
         Effect.provide(
           AgentToolkitLayer.pipe(
             Layer.provideMerge(KioskBridge.layer),
+            Layer.provide(FrameLanguageService.fromConfig),
             Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
           ),
         ),

@@ -10,6 +10,7 @@ import { Context, Effect, Schema } from "effect";
 import { Tool, Toolkit } from "effect/unstable/ai";
 import { KioskBridge } from "./bridge";
 import { type AgentConfig, daemonConfig } from "./config";
+import { FrameLanguageService } from "./language";
 import { makeOutbox, type Outbox } from "./outbox";
 import { prunedRingDevices, type RingDeviceBook, ringContact } from "./ring";
 import { mentionsPlace } from "./utterance";
@@ -576,6 +577,7 @@ export const AgentToolkitLayer = AgentToolkit.toLayer(
   Effect.gen(function* () {
     const config = yield* daemonConfig;
     const bridge = yield* KioskBridge;
+    const language = yield* FrameLanguageService;
     const ringBook: RingDeviceBook = {
       tokens: (userId) => bridge.ringDevices()[userId] ?? [],
       forget: (userId, tokens) =>
@@ -585,11 +587,11 @@ export const AgentToolkitLayer = AgentToolkit.toLayer(
       },
     };
     return AgentToolkit.of({
-      CurrentTime: () => Effect.sync(() => localNow(config.lang)),
+      CurrentTime: () => Effect.sync(() => localNow(language.current())),
       Weather: ({ place }) =>
         Effect.flatMap(Effect.service(HeardSpeech), (heard) =>
           reportOrFallback(
-            () => weatherReport(config.agent, config.lang, heard, place),
+            () => weatherReport(config.agent, language.current(), heard, place),
             "The weather service could not be reached right now.",
           ),
         ),
@@ -597,7 +599,7 @@ export const AgentToolkitLayer = AgentToolkit.toLayer(
         reportOrFallback(() => newsReport(config.agent), "The news feeds could not be reached right now."),
       Search: ({ query }) =>
         reportOrFallback(
-          () => searchReport(config.agent, query, config.lang),
+          () => searchReport(config.agent, query, language.current()),
           "The web search could not be reached right now.",
         ),
       ImageSearch: ({ query }) =>

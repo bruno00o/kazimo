@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { ConfigProvider, type Effect, Layer, ManagedRuntime } from "effect";
 import { Agent } from "../src/agent";
 import { withoutLeadingWakeWord } from "../src/ai";
+import { FrameLanguageService } from "../src/language";
 import { unheardReason } from "../src/utterance";
 import { BENCH_CASES } from "./cases";
 import { type BenchCase, type BenchLang, failuresOf, type TurnOutcome } from "./expect";
@@ -74,6 +75,7 @@ const runLanguage = async (lang: BenchLang, cases: readonly BenchCase[]): Promis
   const runtime = ManagedRuntime.make(
     Agent.layer.pipe(
       Layer.provide(bridge.layer),
+      Layer.provide(FrameLanguageService.fromConfig),
       Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: benchEnv(lang) }))),
     ),
   );

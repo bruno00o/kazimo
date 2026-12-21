@@ -1,4 +1,4 @@
-import type { PersonTint } from "@kazimo/shared";
+import { FRAME_LANGUAGE_NAMES, type FrameLanguage, type PersonTint } from "@kazimo/shared";
 import { Stack } from "expo-router";
 import { Modal, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -20,6 +20,7 @@ import {
   TextAction,
   TextField,
 } from "../ui";
+import { LanguageSheet } from "./language-picker";
 import { PeoplePicker, type PickablePerson } from "./people-picker";
 
 const t = appStrings();
@@ -30,6 +31,7 @@ const ADD_DISC = 30;
 const ADD_ICON = 16;
 const EDIT_ICON = 22;
 const ONLINE_DOT = 8;
+const CHEVRON_ICON = 14;
 const ACCENT_WASH = "rgba(44, 88, 168, 0.12)";
 
 export type FrameMember = {
@@ -49,6 +51,8 @@ export type AddSheet = {
   failure: string | null;
 };
 
+export type LanguageSheetState = { pending: boolean; failure: string | null };
+
 export function FrameView({
   frameName,
   online,
@@ -57,6 +61,8 @@ export function FrameView({
   editing,
   failure,
   sheet,
+  language,
+  languageSheet,
   handlers,
 }: {
   frameName: string;
@@ -66,7 +72,12 @@ export function FrameView({
   editing: boolean;
   failure: string | null;
   sheet: AddSheet | null;
+  language: FrameLanguage | null;
+  languageSheet: LanguageSheetState | null;
   handlers: {
+    onLanguage: () => void;
+    onLanguageSelect: (lang: FrameLanguage) => void;
+    onLanguageClose: () => void;
     onToggleEdit: () => void;
     onAddContact: () => void;
     onAddAdmin: () => void;
@@ -137,6 +148,23 @@ export function FrameView({
           {editing && <AddRow label={t.addAdmin} onPress={handlers.onAddAdmin} />}
         </Group>
         <Hint text={t.adminsHint} />
+
+        <Group>
+          <GroupRow
+            last
+            onPress={handlers.onLanguage}
+            accessibilityLabel={t.frameLanguage}
+            trailing={
+              <View style={styles.valueTrail}>
+                <AppText tone="soft">{language ? FRAME_LANGUAGE_NAMES[language] : ""}</AppText>
+                <Icon name="forward" color={color.inkFaint} size={CHEVRON_ICON} />
+              </View>
+            }
+          >
+            <AppText>{t.frameLanguage}</AppText>
+          </GroupRow>
+        </Group>
+        <Hint text={t.frameLanguageHint} />
         <ErrorNote text={failure} />
       </ScrollView>
       <Stack.Screen options={largeTitle(t.theFrame)} />
@@ -145,6 +173,23 @@ export function FrameView({
           {editing ? t.done : t.edit}
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
+
+      <Modal
+        visible={languageSheet !== null}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={handlers.onLanguageClose}
+      >
+        {languageSheet !== null && (
+          <LanguageSheet
+            selected={language}
+            pending={languageSheet.pending}
+            failure={languageSheet.failure}
+            onSelect={handlers.onLanguageSelect}
+            onClose={handlers.onLanguageClose}
+          />
+        )}
+      </Modal>
 
       <Modal
         visible={sheet !== null}
@@ -323,6 +368,11 @@ const useStyles = makeStyles(({ color }) => ({
     height: ONLINE_DOT,
     borderRadius: ONLINE_DOT / 2,
     backgroundColor: color.accent,
+  },
+  valueTrail: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.sm,
   },
   addDisc: {
     width: ADD_DISC,

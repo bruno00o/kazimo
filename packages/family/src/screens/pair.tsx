@@ -189,7 +189,17 @@ export function PairCodeView({
   );
 }
 
-export function PairDoneView({ frameName, onDone }: { frameName: string; onDone: () => void }) {
+export function PairDoneView({
+  frameName,
+  title = t.pairDone,
+  body = t.pairDoneBody,
+  onDone,
+}: {
+  frameName: string;
+  title?: string;
+  body?: string;
+  onDone: () => void;
+}) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   useEffect(() => {
@@ -200,10 +210,10 @@ export function PairDoneView({ frameName, onDone }: { frameName: string; onDone:
       <ScrollView contentContainerStyle={styles.done}>
         <Avatar name={frameName} look={{ kind: "frame" }} size={DONE_AVATAR} />
         <AppText variant="title1" style={styles.centered} accessibilityRole="header">
-          {t.pairDone}
+          {title}
         </AppText>
         <AppText tone="soft" style={styles.centered}>
-          {t.pairDoneBody}
+          {body}
         </AppText>
       </ScrollView>
       <Button label={t.continue} onPress={onDone} />

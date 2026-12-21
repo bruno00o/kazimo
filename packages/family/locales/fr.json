@@ -1,0 +1,5 @@
+{
+  "ios": {
+    "NSLocalNetworkUsageDescription": "Kazimo cherche votre cadre sur votre Wi-Fi pour l'installer."
+  }
+}

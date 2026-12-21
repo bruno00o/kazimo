@@ -7,7 +7,7 @@ import type {
   PhotoRef,
   WeatherSummary,
 } from "@kazimo/shared";
-import { formatPairingCode, pairingQrPayload, tokens, tonesOf } from "@kazimo/shared";
+import { formatPairingCode, tokens, tonesOf } from "@kazimo/shared";
 import { toString as qrToString } from "qrcode";
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { A2uiView } from "./a2ui";
@@ -359,11 +359,11 @@ export function DegradedScreen({ title, night }: { title: string; night: boolean
 
 const QR_MARGIN_MODULES = 1;
 
-function usePairingQr(userId: string, code: string) {
+function useQrImage(payload: string) {
   const [source, setSource] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    void qrToString(pairingQrPayload(userId, code), {
+    void qrToString(payload, {
       type: "svg",
       margin: QR_MARGIN_MODULES,
       errorCorrectionLevel: "M",
@@ -376,20 +376,28 @@ function usePairingQr(userId: string, code: string) {
     return () => {
       live = false;
     };
-  }, [userId, code]);
+  }, [payload]);
   return source;
 }
 
-export function PairingScreen({ userId, code, night }: { userId: string; code: string; night: boolean }) {
+export function PairingScreen({
+  payload,
+  code,
+  night,
+}: {
+  payload: string;
+  code: string | null;
+  night: boolean;
+}) {
   const { lang } = useKioskState();
   const strings = stringsFor(lang);
-  const source = usePairingQr(userId, code);
+  const source = useQrImage(payload);
   return (
     <div className={`screen pairing ${screenThemeClass(night)}`}>
       <div className="pairing-qr">{source && <img src={source} alt="" />}</div>
       <div className="pairing-text">
         <KazimoSymbol className="pairing-symbol" />
-        <div className="pairing-code">{formatPairingCode(code)}</div>
+        {code && <div className="pairing-code">{formatPairingCode(code)}</div>}
         <div className="pairing-prompt">{strings.pairingPrompt}</div>
       </div>
     </div>

@@ -1,4 +1,9 @@
-import { isRingDeviceToken, type KioskConfig, RING_MAX_DEVICE_TOKENS } from "@kazimo/shared";
+import {
+  DEFAULT_FRAME_LANGUAGE,
+  ENROLL_PORT,
+  isRingDeviceToken,
+  RING_MAX_DEVICE_TOKENS,
+} from "@kazimo/shared";
 import { Config, Option } from "effect";
 import { generatePairingCode } from "./pairing";
 
@@ -35,9 +40,28 @@ export interface WakeConfig {
   captureRmsMin: number;
 }
 
-export interface DaemonConfig extends KioskConfig {
+export interface MatrixIdentity {
+  homeserverUrl: string;
+  userId: string;
+  deviceId: string;
   accessToken: string;
   recoveryPassphrase: string | null;
+}
+
+export interface DaemonConfig {
+  matrix: MatrixIdentity | null;
+  roomId: string | null;
+  contacts: string[] | null;
+  mic: string | null;
+  lang: string;
+  pinnedLang: string | null;
+  idleReturnSeconds: number;
+  autoAnswerDelayMs: number;
+  nightStartHour: number;
+  nightEndHour: number;
+  pairing: { code: string } | null;
+  stateDir: string;
+  enrollPort: number;
   ai: AiConfig;
   agent: AgentConfig;
   wake: WakeConfig;
@@ -114,21 +138,30 @@ const optionalStringList = (name: string) =>
     Config.map(Option.getOrNull),
   );
 
-export const daemonConfig: Config.Config<DaemonConfig> = Config.all({
+const matrix: Config.Config<MatrixIdentity | null> = Config.all({
   homeserverUrl: Config.string("KAZIMO_HOMESERVER"),
   userId: Config.string("KAZIMO_USER"),
   deviceId: Config.string("KAZIMO_DEVICE"),
   accessToken: Config.string("KAZIMO_TOKEN"),
   recoveryPassphrase: optionalString("KAZIMO_RECOVERY_PASSPHRASE"),
+}).pipe(Config.option, Config.map(Option.getOrNull));
+
+const pinnedLang = optionalString("KAZIMO_LANG");
+
+export const daemonConfig: Config.Config<DaemonConfig> = Config.all({
+  matrix,
   roomId: optionalString("KAZIMO_ROOM"),
   contacts: optionalStringList("KAZIMO_CONTACTS"),
   mic: optionalString("KAZIMO_MIC"),
-  lang: Config.withDefault(Config.string("KAZIMO_LANG"), "en"),
+  lang: pinnedLang.pipe(Config.map((lang) => lang ?? DEFAULT_FRAME_LANGUAGE)),
+  pinnedLang,
   idleReturnSeconds: Config.withDefault(Config.number("KAZIMO_IDLE_RETURN"), 30),
   autoAnswerDelayMs: Config.withDefault(Config.number("KAZIMO_AUTO_ANSWER_MS"), 3000),
   nightStartHour: nightWindow.pipe(Config.map((window) => window.start)),
   nightEndHour: nightWindow.pipe(Config.map((window) => window.end)),
   pairing,
+  stateDir: Config.withDefault(Config.string("KAZIMO_STATE_DIR"), `${process.env.HOME}/.kazimo`),
+  enrollPort: Config.withDefault(Config.number("KAZIMO_ENROLL_PORT"), ENROLL_PORT),
   ai: Config.all({
     baseUrl: Config.withDefault(Config.string("KAZIMO_AI_BASE_URL"), "https://api.mistral.ai/v1"),
     key: optionalString("KAZIMO_AI_KEY"),

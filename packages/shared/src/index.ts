@@ -1,4 +1,5 @@
 export { A2UI_ICONS, type A2uiIcon, type A2uiNode } from "./a2ui";
+export { fromBase64Url, toBase64Url } from "./base64url";
 export {
   CONTACT_EVENT_TYPE,
   CONTROL_ADMIN_POWER_LEVEL,
@@ -8,10 +9,24 @@ export {
   contactOf,
   contactStateKeyOf,
   contactUserIdOf,
+  DEFAULT_FRAME_LANGUAGE,
   FRAME_EVENT_TYPE,
+  FRAME_LANGUAGE_NAMES,
+  FRAME_LANGUAGES,
   type FrameContact,
+  type FrameLanguage,
+  type FrameSettings,
+  type FrameSettingsContent,
   type FrameStatusContent,
+  frameLanguageOf,
+  frameSettingsEqual,
+  frameSettingsOf,
+  frameSettingsWith,
   frameStatusOf,
+  isFrameLanguage,
+  NO_FRAME_SETTINGS,
+  SETTINGS_EVENT_TYPE,
+  SETTINGS_STATE_KEY,
   tintOfContent,
 } from "./control";
 export {
@@ -39,6 +54,44 @@ export {
   isDialTint,
   parseDialEvent,
 } from "./dial";
+export {
+  confirmMatches,
+  DEVICE_ID_ENTROPY_BYTES,
+  DEVICE_ID_LENGTH,
+  deviceIdFrom,
+  ENROLL_BODY_MAX_BYTES,
+  ENROLL_HELLO_PATH,
+  ENROLL_MAX_FAILURES,
+  ENROLL_PATH,
+  ENROLL_PORT,
+  ENROLL_QR_KIND,
+  ENROLL_QR_LIFETIME_MS,
+  ENROLL_SECRET_BYTES,
+  ENROLL_STATUSES,
+  ENROLL_VERSION,
+  type EnrollEnvelope,
+  type EnrollHello,
+  type EnrollmentPayload,
+  type EnrollQr,
+  type EnrollResponse,
+  type EnrollStatus,
+  enrollConfirm,
+  enrollEnvelopeOf,
+  enrollHelloOf,
+  enrollmentPayloadOf,
+  enrollQrPayload,
+  enrollResponseOf,
+  FRAME_USERNAME_PREFIX,
+  frameSessionScope,
+  isFrameDeviceId,
+  isLanAddress,
+  isPrivateIpv4,
+  type OpenedEnrollment,
+  openEnrollment,
+  parseEnrollQr,
+  sealEnrollment,
+} from "./enrollment";
+export { generateKeyPair, type HpkeContext, type HpkeKeyPair } from "./hpke";
 export {
   codesMatch,
   formatPairingCode,
@@ -90,6 +143,7 @@ export {
 export { type Tokens, tokens } from "./tokens";
 
 import type { A2uiIcon, A2uiNode } from "./a2ui";
+import type { FrameLanguage, FrameSettings } from "./control";
 import type { DialEvent, DialLabelSet, DialListenState } from "./dial";
 import type { PersonTint } from "./tints";
 
@@ -191,7 +245,8 @@ export type DaemonToKiosk =
   | { type: "history-request"; id: number; roomId: string; limit: number }
   | { type: "ring-stale"; userId: string; tokens: string[] }
   | { type: "dial"; event: DialEvent }
-  | { type: "voice-stop-ack" };
+  | { type: "voice-stop-ack" }
+  | { type: "lang"; lang: string };
 
 export type KioskToDaemon =
   | { type: "ready" }
@@ -210,7 +265,9 @@ export type KioskToDaemon =
   | { type: "history"; id: number; messages: HistoryMessage[] }
   | { type: "photos-result"; id: number; result: PhotosResult }
   | { type: "dial-labels"; labels: DialLabelSet }
-  | { type: "dial-screen"; on: boolean };
+  | { type: "dial-screen"; on: boolean }
+  | { type: "frame-settings"; settings: FrameSettings }
+  | { type: "bootstrap-done" };
 
 export type KioskReply = Extract<KioskToDaemon, { type: "history" } | { type: "photos-result" }>;
 
@@ -229,4 +286,11 @@ export interface KioskConfig {
   nightStartHour: number;
   nightEndHour: number;
   pairing: { code: string } | null;
+  enrollment: { qr: string } | null;
+  bootstrap: FrameBootstrap | null;
+}
+
+export interface FrameBootstrap {
+  adminUserId: string;
+  lang: FrameLanguage | null;
 }

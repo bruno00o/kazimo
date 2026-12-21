@@ -11,7 +11,9 @@ import {
   type DialEvent,
   type DialLabelSet,
   FRAME_EVENT_TYPE,
+  type FrameBootstrap,
   type FrameContact,
+  type FrameSettings,
   fallbackTint,
   type HistoryMessage,
   type KioskConfig,
@@ -23,6 +25,8 @@ import {
   type Presence,
   RING_EVENT_TYPE,
   type RingDevices,
+  SETTINGS_EVENT_TYPE,
+  SETTINGS_STATE_KEY,
   type UnreadItem,
 } from "@kazimo/shared";
 import { initAsync as initCryptoWasm } from "@matrix-org/matrix-sdk-crypto-wasm";
@@ -51,11 +55,12 @@ import {
 } from "../activity";
 import { dialIntentFor, dialLabelsFor } from "../dial";
 import { type FaceEntry, faceEntries, faceName, focusAfter } from "../faces";
-import { stringsFor } from "../i18n";
+import { type Strings, stringsFor } from "../i18n";
 import { createIdleReturn, returnsToIdle } from "../idle";
 import { isNightAt } from "../night";
 import { mainScreenOn, mayAutoAnswer, mayInterrupt } from "../presence";
 import { playConnected, playEnded, playMessage, startRinging, stopRinging } from "../sounds";
+import { controlRoomCreation, settingsChanged } from "./bootstrap";
 import { CallHost, type CallIntent, RTC_MEMBER_TYPES } from "./call";
 import {
   adminPresent,
@@ -85,7 +90,6 @@ const RELOAD_AFTER_FAILURES = 5;
 const NIGHT_CHECK_MS = 30_000;
 const RING_TIMEOUT_MS = 90_000;
 const UNREAD_BODY_MAX_CHARS = 200;
-const CONTROL_ROOM_NAME = "Kazimo";
 const RTC_MEMBER_POWER_LEVEL = 0;
 const RECONCILE_DEBOUNCE_MS = 500;
 const ENCRYPTION_ALGORITHM = "m.megolm.v1.aes-sha2";
@@ -113,6 +117,8 @@ export interface KioskCallbacks {
   announce: (announcement: Announcement) => void;
   stopVoice: () => void;
   reportFault: (reason: string) => void;
+  reportSettings: (settings: FrameSettings) => void;
+  finishBootstrap: () => void;
 }
 
 export interface KioskHandle {
@@ -128,6 +134,7 @@ export interface KioskHandle {
   dialEvent: (event: DialEvent) => void;
   setPresence: (presence: Presence) => void;
   setVoicePlaying: (playing: boolean) => void;
+  setLang: (lang: string) => void;
 }
 
 const INTERRUPTIBLE_MODES = new Set<KioskState["kind"]>(["idle", "message", "assistant"]);
@@ -155,6 +162,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
   let dialSink: ((event: DialEvent) => void) | null = null;
   let voiceSink: (() => void) | null = null;
   let screenSink: (() => void) | null = null;
+  let langSink: ((lang: string) => void) | null = null;
   let voicePlaying = false;
   let pairingAttempts = 0;
   let presence: Presence = "unknown";
@@ -174,6 +182,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     const config = (await res.json()) as RuntimeConfig;
     if (stopped) return;
     callbacks.setLang(config.lang);
+    if (config.enrollment) return;
 
     const matrix = createClient({
       baseUrl: config.homeserverUrl,
@@ -253,10 +262,22 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       joinedRooms().find((room) => room.currentState.getStateEvents(CONTROL_EVENT_TYPE, "") !== null)
         ?.roomId ?? null;
 
+    let frameSettings: FrameSettings | null = null;
+    const reportFrameSettings = () => {
+      const room = controlRoomId ? matrix.getRoom(controlRoomId) : null;
+      if (!room) return;
+      const content = room.currentState.getStateEvents(SETTINGS_EVENT_TYPE, SETTINGS_STATE_KEY)?.getContent();
+      const changed = settingsChanged(frameSettings, content);
+      if (!changed) return;
+      frameSettings = changed;
+      callbacks.reportSettings(changed);
+    };
+
     const setControlRoom = (roomId: string | null) => {
       if (roomId === controlRoomId) return;
       controlRoomId = roomId;
       callbacks.reportPaired(controlRoomId !== null);
+      reportFrameSettings();
     };
 
     const contactStateEntries = (): ContactStateEntry[] => {
@@ -297,15 +318,34 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       }
     };
 
-    const createControlRoom = async () => {
-      const created = await matrix.createRoom({
-        preset: Preset.TrustedPrivateChat,
-        visibility: Visibility.Private,
-        name: CONTROL_ROOM_NAME,
-        initial_state: [{ type: CONTROL_EVENT_TYPE, state_key: "", content: {} }],
-        power_level_content_override: { events: { [CONTACT_EVENT_TYPE]: CONTROL_ADMIN_POWER_LEVEL } },
-      });
+    const createControlRoom = async (bootstrap: FrameBootstrap | null = null) => {
+      const created = await matrix.createRoom(controlRoomCreation(bootstrap));
       return created.room_id;
+    };
+
+    const controlMemberIds = (): string[] => {
+      const room = controlRoomId ? matrix.getRoom(controlRoomId) : null;
+      if (!room) return [];
+      return room
+        .getMembers()
+        .filter((member) => member.membership === "join" || member.membership === "invite")
+        .map((member) => member.userId);
+    };
+
+    const welcomeAdmin = async (bootstrap: FrameBootstrap) => {
+      const existing = controlRoomId;
+      const roomId = existing ?? (await createControlRoom(bootstrap));
+      setControlRoom(roomId);
+      if (existing) {
+        await matrix
+          .invite(roomId, bootstrap.adminUserId)
+          .catch((error) => console.warn("bootstrap admin invite skipped", error));
+        await matrix
+          .setPowerLevel(roomId, bootstrap.adminUserId, CONTROL_ADMIN_POWER_LEVEL)
+          .catch((error) => console.warn("bootstrap admin power level skipped", error));
+      }
+      callbacks.finishBootstrap();
+      scheduleReconcile();
     };
 
     const pair = async (room: Room, sender: string, attempt: string) => {
@@ -336,7 +376,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       photos = [...incoming, ...photos].sort((a, b) => b.timestamp - a.timestamp).slice(0, PHOTO_POOL_SIZE);
     };
 
-    const strings = stringsFor(config.lang);
+    let strings: Strings = stringsFor(config.lang);
     let lastDialLabels = "";
     let shown: KioskState = { kind: "idle", photo: null };
     const reportDialLabels = () => {
@@ -358,6 +398,12 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     };
 
     screenSink = reportDialScreen;
+
+    langSink = (lang) => {
+      strings = stringsFor(lang);
+      callHost?.setLang(lang);
+      reportDialLabels();
+    };
 
     const show = (state: KioskState) => {
       if (state.kind !== "incoming-call") stopRinging();
@@ -899,15 +945,6 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         },
       });
 
-    const controlMemberIds = (): string[] => {
-      const room = controlRoomId ? matrix.getRoom(controlRoomId) : null;
-      if (!room) return [];
-      return room
-        .getMembers()
-        .filter((member) => member.membership === "join" || member.membership === "invite")
-        .map((member) => member.userId);
-    };
-
     const publishFrameStatus = async () => {
       const hasAdmin = adminPresent(controlMemberIds(), config.userId);
       for (const roomId of directRoomsByPeer(roomViews(), config.userId).values()) {
@@ -1000,6 +1037,10 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         if (event.getRoomId() === controlRoomId) scheduleReconcile();
         return;
       }
+      if (event.getType() === SETTINGS_EVENT_TYPE) {
+        if (event.getRoomId() === controlRoomId) reportFrameSettings();
+        return;
+      }
       if (event.getType() === RING_EVENT_TYPE) {
         reportRingDevices();
         return;
@@ -1080,10 +1121,15 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     }
     controlRoomId = findControlRoom();
     callbacks.reportPaired(controlRoomId !== null);
+    reportFrameSettings();
     reportContacts();
     reportRingDevices();
     showIdle();
-    if (controlRoomId) void reconcileContacts();
+    if (config.bootstrap) {
+      await welcomeAdmin(config.bootstrap).catch((error) =>
+        console.error("control room bootstrap failed", error),
+      );
+    } else if (controlRoomId) void reconcileContacts();
 
     const ongoing = ongoingCall();
     if (ongoing) void ring(ongoing.room, ongoing.sender);
@@ -1133,6 +1179,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       ringStaleSink = null;
       dialSink = null;
       voiceSink = null;
+      langSink = null;
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
       void callHost?.hangup();
@@ -1174,6 +1221,9 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     setVoicePlaying(playing) {
       voicePlaying = playing;
       voiceSink?.();
+    },
+    setLang(lang) {
+      langSink?.(lang);
     },
   };
 }

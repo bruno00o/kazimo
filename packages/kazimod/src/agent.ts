@@ -6,6 +6,7 @@ import { type ComposerNode, decodeComposerReply } from "./a2ui";
 import { withoutEmoji } from "./ai";
 import { KioskBridge } from "./bridge";
 import { daemonConfig } from "./config";
+import { FrameLanguageService } from "./language";
 import { asksToSend, makeOutbox, type Outbox, readBackLine } from "./outbox";
 import { europeanPortugueseRule } from "./pt-pt";
 import {
@@ -209,6 +210,7 @@ export class Agent extends Context.Service<
       const config = yield* daemonConfig;
       const bridge = yield* KioskBridge;
       const toolkit = yield* AgentToolkit;
+      const language = yield* FrameLanguageService;
       const model = yield* OpenAiLanguageModel.model(config.ai.llmModel).captureRequirements;
 
       let conversation: Conversation | null = null;
@@ -222,8 +224,9 @@ export class Agent extends Context.Service<
       };
 
       const ask = Effect.fn("Agent.ask")(function* (question: string) {
+        const lang = language.current();
         const closing = isFarewell(question);
-        const goodbye = closing ? farewellLine(config.lang) : null;
+        const goodbye = closing ? farewellLine(lang) : null;
         if (goodbye) {
           conversation = null;
           return {
@@ -237,7 +240,7 @@ export class Agent extends Context.Service<
           session: yield* Chat.fromPrompt([
             {
               role: "system",
-              content: systemPrompt(config.lang, {
+              content: systemPrompt(lang, {
                 contacts: bridge.contacts().map((contact) => contact.displayName),
                 place: config.agent.place,
               }),
@@ -279,7 +282,7 @@ export class Agent extends Context.Service<
           }
         }
         const offered = outbox.prepared();
-        if (offered && !asksToSend(speech, offered)) speech = readBackLine(config.lang, offered) ?? speech;
+        if (offered && !asksToSend(speech, offered)) speech = readBackLine(lang, offered) ?? speech;
         outbox.spoke(speech);
         kept.lastUsed = Date.now();
         kept.exchanges += 1;
@@ -302,7 +305,7 @@ export class Agent extends Context.Service<
       ) {
         const languageModel = yield* LanguageModel.LanguageModel;
         const messages: Prompt.MessageEncoded[] = [
-          { role: "system", content: composerSystemPrompt(config.lang) },
+          { role: "system", content: composerSystemPrompt(language.current()) },
           { role: "user", content: [{ type: "text", text: composerRequest(question, reports, speech) }] },
         ];
         let lastError = "empty reply";

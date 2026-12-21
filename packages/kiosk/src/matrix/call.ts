@@ -55,8 +55,12 @@ export class CallHost {
 
   constructor(
     private readonly client: MatrixClient,
-    private readonly config: CallHostConfig,
+    private config: CallHostConfig,
   ) {}
+
+  setLang(lang: string): void {
+    this.config = { ...this.config, lang };
+  }
 
   get active(): boolean {
     return this.api !== null;

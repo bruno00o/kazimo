@@ -5,6 +5,7 @@ import {
   adminsOf,
   canDemote,
   contactsOf,
+  controlLinkFrom,
   frameLinkFromState,
   frameLinkOf,
   frameMarkerOf,
@@ -12,6 +13,8 @@ import {
   powerLevelOf,
   renamedContactContent,
   setFrameContact,
+  setFrameLanguage,
+  settingsOf,
   stateEventsOf,
   withAdminPower,
   withoutAdminPower,
@@ -308,5 +311,71 @@ describe("setFrameContact", () => {
     const writes = stubState(new Response("{}", { status: 500 }));
     await expect(setFrameContact(client, CONTROL_ROOM, "@rui:matrix.example.org", "Rui")).rejects.toThrow();
     expect(writes).toEqual([]);
+  });
+});
+
+describe("frame settings", () => {
+  test("reads the language from the control room", () => {
+    expect(
+      settingsOf([created(), marker(), stateEvent("dev.kazimo.settings", "", { lang: "pt-PT" })]),
+    ).toEqual({
+      lang: "pt-PT",
+    });
+  });
+
+  test("no settings event means no language chosen", () => {
+    expect(settingsOf([created(), marker()])).toEqual({ lang: null });
+  });
+});
+
+describe("setFrameLanguage", () => {
+  const realFetch = globalThis.fetch;
+  const client = {
+    session: () => ({ homeserverUrl: "https://matrix.example.org/", accessToken: "token" }),
+  } as unknown as ClientLike;
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  const stub = (current: Response) => {
+    const writes: { url: string; body: unknown }[] = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method !== "PUT") return current;
+      writes.push({ url: String(input), body: JSON.parse(String(init.body)) });
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    return writes;
+  };
+
+  test("writes the language and keeps the reserved wake word slot", async () => {
+    const writes = stub(Response.json({ lang: "en", wakeWord: { pending: true } }));
+    await setFrameLanguage(client, CONTROL_ROOM, "fr-FR");
+    expect(writes).toEqual([
+      {
+        url: "https://matrix.example.org/_matrix/client/v3/rooms/!control%3Amatrix.example.org/state/dev.kazimo.settings/",
+        body: { lang: "fr-FR", wakeWord: { pending: true } },
+      },
+    ]);
+  });
+
+  test("a first choice writes the language alone", async () => {
+    const writes = stub(new Response("{}", { status: 404 }));
+    await setFrameLanguage(client, CONTROL_ROOM, "es-ES");
+    expect(writes.map((write) => write.body)).toEqual([{ lang: "es-ES" }]);
+  });
+});
+
+describe("controlLinkFrom", () => {
+  test("accepts the control room created by the enrolled frame", () => {
+    expect(controlLinkFrom(CONTROL_ROOM, [created(), marker()], ME, FRAME)).toEqual({
+      frameUserId: FRAME,
+      controlRoomId: CONTROL_ROOM,
+    });
+  });
+
+  test("refuses a control room created by anyone else", () => {
+    expect(controlLinkFrom(CONTROL_ROOM, [created(), marker()], ME, "@other:matrix.example.org")).toBeNull();
+    expect(controlLinkFrom(CONTROL_ROOM, [created()], ME, FRAME)).toBeNull();
   });
 });

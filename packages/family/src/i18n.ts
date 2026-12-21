@@ -155,6 +155,38 @@ export interface Strings {
   pairAction: string;
   pairDone: string;
   pairDoneBody: string;
+  enrollTitle: string;
+  enrollFinding: string;
+  enrollFound: string;
+  enrollFoundBody: string;
+  enrollName: string;
+  enrollNamePlaceholder: string;
+  enrollNameHint: string;
+  frameLanguage: string;
+  frameLanguageHint: string;
+  enrollAction: string;
+  enrollStageAuthorizing: string;
+  enrollStageCreating: string;
+  enrollStageSending: string;
+  enrollStageConnecting: string;
+  enrollWorkingHint: string;
+  enrollDone: string;
+  enrollDoneLater: string;
+  enrollFailLanTitle: string;
+  enrollFailLan: string;
+  enrollOpenSettings: string;
+  enrollFailEnrolledTitle: string;
+  enrollFailEnrolled: string;
+  enrollFailNoAdminTitle: string;
+  enrollFailNoAdmin: string;
+  enrollFailTooOld: string;
+  enrollFailNotAllowedTitle: string;
+  enrollFailNotAllowed: string;
+  enrollFailOfflineTitle: string;
+  enrollFailOffline: string;
+  enrollFailTitle: string;
+  enrollFail: string;
+  frameLanguageFailed: string;
   frameOnline: string;
   facesOnTheWheel: string;
   addSomeone: string;
@@ -352,6 +384,41 @@ const en: Strings = {
   pairAction: "Pair",
   pairDone: "Frame paired",
   pairDoneBody: "You are now its administrator. Add the faces it will show.",
+  enrollTitle: "Set up the frame",
+  enrollFinding: "Looking for the frame on your Wi-Fi",
+  enrollFound: "Frame found",
+  enrollFoundBody: "Give it a name and choose the language it will speak.",
+  enrollName: "Frame name",
+  enrollNamePlaceholder: "Grandma",
+  enrollNameHint: "The family sees the frame under this name.",
+  frameLanguage: "Language",
+  frameLanguageHint: "The frame speaks, listens and writes in this language.",
+  enrollAction: "Set up",
+  enrollStageAuthorizing: "Confirming it is you",
+  enrollStageCreating: "Creating the frame's account",
+  enrollStageSending: "Sending it to the frame",
+  enrollStageConnecting: "Connecting to the frame",
+  enrollWorkingHint: "Keep the app open, this takes under a minute.",
+  enrollDone: "Frame set up",
+  enrollDoneLater: "The frame is set up. It will appear here in a moment.",
+  enrollFailLanTitle: "Frame not found",
+  enrollFailLan:
+    "Connect your phone to the home Wi-Fi, not a guest network, turn off any VPN and allow the Kazimo app to use the local network.",
+  enrollOpenSettings: "Open Settings",
+  enrollFailEnrolledTitle: "Already set up",
+  enrollFailEnrolled: "This frame already has an account. To start again, it must be reset first.",
+  enrollFailNoAdminTitle: "Automatic setup unavailable",
+  enrollFailNoAdmin:
+    "Your server does not allow it. The frame can still be set up by hand, see the installation guide.",
+  enrollFailTooOld: "Your server is too old for automatic setup. Ask the person who runs it to update it.",
+  enrollFailNotAllowedTitle: "Not allowed",
+  enrollFailNotAllowed:
+    "Your account cannot create accounts on this server. Ask the person who runs it for administrator rights.",
+  enrollFailOfflineTitle: "No internet on the frame",
+  enrollFailOffline: "The frame cannot reach your server. Check its connection, then try again.",
+  enrollFailTitle: "Setup did not finish",
+  enrollFail: "Nothing was kept. You can try again.",
+  frameLanguageFailed: "The language could not be changed.",
   frameOnline: "Frame online",
   facesOnTheWheel: "Faces on the wheel",
   addSomeone: "Add someone",
@@ -556,6 +623,42 @@ const fr: Strings = {
   pairAction: "Jumeler",
   pairDone: "Cadre jumelé",
   pairDoneBody: "Vous en êtes maintenant l'administrateur. Ajoutez les visages qu'il affichera.",
+  enrollTitle: "Installer le cadre",
+  enrollFinding: "Recherche du cadre sur votre Wi-Fi",
+  enrollFound: "Cadre trouvé",
+  enrollFoundBody: "Donnez-lui un nom et choisissez la langue qu'il parlera.",
+  enrollName: "Nom du cadre",
+  enrollNamePlaceholder: "Mamie",
+  enrollNameHint: "La famille voit le cadre sous ce nom.",
+  frameLanguage: "Langue",
+  frameLanguageHint: "Le cadre parle, écoute et écrit dans cette langue.",
+  enrollAction: "Installer",
+  enrollStageAuthorizing: "Vérification de votre identité",
+  enrollStageCreating: "Création du compte du cadre",
+  enrollStageSending: "Envoi au cadre",
+  enrollStageConnecting: "Connexion au cadre",
+  enrollWorkingHint: "Gardez l'application ouverte, cela prend moins d'une minute.",
+  enrollDone: "Cadre installé",
+  enrollDoneLater: "Le cadre est installé. Il apparaîtra ici dans un instant.",
+  enrollFailLanTitle: "Cadre introuvable",
+  enrollFailLan:
+    "Connectez votre téléphone au Wi-Fi de la maison, pas au réseau invité, coupez tout VPN et autorisez l'application Kazimo à utiliser le réseau local.",
+  enrollOpenSettings: "Ouvrir les réglages",
+  enrollFailEnrolledTitle: "Déjà installé",
+  enrollFailEnrolled: "Ce cadre a déjà un compte. Pour recommencer, il faut d'abord le réinitialiser.",
+  enrollFailNoAdminTitle: "Installation automatique indisponible",
+  enrollFailNoAdmin:
+    "Votre serveur ne le permet pas. Le cadre peut encore être installé à la main, voir le guide d'installation.",
+  enrollFailTooOld:
+    "Votre serveur est trop ancien pour l'installation automatique. Demandez à la personne qui le gère de le mettre à jour.",
+  enrollFailNotAllowedTitle: "Non autorisé",
+  enrollFailNotAllowed:
+    "Votre compte ne peut pas créer de compte sur ce serveur. Demandez les droits d'administration à la personne qui le gère.",
+  enrollFailOfflineTitle: "Pas d'internet sur le cadre",
+  enrollFailOffline: "Le cadre n'arrive pas à joindre votre serveur. Vérifiez sa connexion, puis réessayez.",
+  enrollFailTitle: "L'installation n'a pas abouti",
+  enrollFail: "Rien n'a été conservé. Vous pouvez réessayer.",
+  frameLanguageFailed: "La langue n'a pas pu être changée.",
   frameOnline: "Cadre en ligne",
   facesOnTheWheel: "Visages sur la molette",
   addSomeone: "Ajouter quelqu'un",
@@ -754,6 +857,42 @@ const ptPT: Strings = {
   pairAction: "Emparelhar",
   pairDone: "Moldura emparelhada",
   pairDoneBody: "Agora és o seu administrador. Adiciona os rostos que ela vai mostrar.",
+  enrollTitle: "Configurar a moldura",
+  enrollFinding: "À procura da moldura na tua rede Wi-Fi",
+  enrollFound: "Moldura encontrada",
+  enrollFoundBody: "Dá-lhe um nome e escolhe a língua que vai falar.",
+  enrollName: "Nome da moldura",
+  enrollNamePlaceholder: "Avó",
+  enrollNameHint: "A família vê a moldura com este nome.",
+  frameLanguage: "Língua",
+  frameLanguageHint: "A moldura fala, ouve e escreve nesta língua.",
+  enrollAction: "Configurar",
+  enrollStageAuthorizing: "A confirmar que és tu",
+  enrollStageCreating: "A criar a conta da moldura",
+  enrollStageSending: "A enviar para a moldura",
+  enrollStageConnecting: "A ligar à moldura",
+  enrollWorkingHint: "Mantém a aplicação aberta, demora menos de um minuto.",
+  enrollDone: "Moldura configurada",
+  enrollDoneLater: "A moldura está configurada. Vai aparecer aqui dentro de momentos.",
+  enrollFailLanTitle: "Moldura não encontrada",
+  enrollFailLan:
+    "Liga o telemóvel ao Wi-Fi de casa, não à rede de convidados, desliga qualquer VPN e autoriza a aplicação Kazimo a usar a rede local.",
+  enrollOpenSettings: "Abrir as definições",
+  enrollFailEnrolledTitle: "Já configurada",
+  enrollFailEnrolled: "Esta moldura já tem uma conta. Para recomeçar, é preciso repô-la primeiro.",
+  enrollFailNoAdminTitle: "Configuração automática indisponível",
+  enrollFailNoAdmin:
+    "O teu servidor não o permite. A moldura ainda pode ser configurada à mão, vê o guia de instalação.",
+  enrollFailTooOld:
+    "O teu servidor é demasiado antigo para a configuração automática. Pede a quem o gere para o atualizar.",
+  enrollFailNotAllowedTitle: "Sem autorização",
+  enrollFailNotAllowed:
+    "A tua conta não pode criar contas neste servidor. Pede direitos de administração a quem o gere.",
+  enrollFailOfflineTitle: "Moldura sem internet",
+  enrollFailOffline: "A moldura não consegue chegar ao teu servidor. Verifica a ligação e tenta outra vez.",
+  enrollFailTitle: "A configuração não terminou",
+  enrollFail: "Nada ficou guardado. Podes tentar outra vez.",
+  frameLanguageFailed: "Não foi possível mudar a língua.",
   frameOnline: "Moldura ligada",
   facesOnTheWheel: "Rostos na roda",
   addSomeone: "Adicionar alguém",
@@ -954,6 +1093,43 @@ const es: Strings = {
   pairAction: "Vincular",
   pairDone: "Marco vinculado",
   pairDoneBody: "Ahora eres su administrador. Añade las caras que mostrará.",
+  enrollTitle: "Configurar el marco",
+  enrollFinding: "Buscando el marco en tu wifi",
+  enrollFound: "Marco encontrado",
+  enrollFoundBody: "Ponle un nombre y elige el idioma que hablará.",
+  enrollName: "Nombre del marco",
+  enrollNamePlaceholder: "Abuela",
+  enrollNameHint: "La familia ve el marco con este nombre.",
+  frameLanguage: "Idioma",
+  frameLanguageHint: "El marco habla, escucha y escribe en este idioma.",
+  enrollAction: "Configurar",
+  enrollStageAuthorizing: "Confirmando que eres tú",
+  enrollStageCreating: "Creando la cuenta del marco",
+  enrollStageSending: "Enviándola al marco",
+  enrollStageConnecting: "Conectando con el marco",
+  enrollWorkingHint: "Mantén la aplicación abierta, tarda menos de un minuto.",
+  enrollDone: "Marco configurado",
+  enrollDoneLater: "El marco está configurado. Aparecerá aquí en un momento.",
+  enrollFailLanTitle: "Marco no encontrado",
+  enrollFailLan:
+    "Conecta el teléfono al wifi de casa, no a la red de invitados, desactiva cualquier VPN y permite que la aplicación Kazimo use la red local.",
+  enrollOpenSettings: "Abrir ajustes",
+  enrollFailEnrolledTitle: "Ya configurado",
+  enrollFailEnrolled: "Este marco ya tiene una cuenta. Para empezar de nuevo, primero hay que restablecerlo.",
+  enrollFailNoAdminTitle: "Configuración automática no disponible",
+  enrollFailNoAdmin:
+    "Tu servidor no lo permite. El marco aún se puede configurar a mano, consulta la guía de instalación.",
+  enrollFailTooOld:
+    "Tu servidor es demasiado antiguo para la configuración automática. Pide a quien lo gestiona que lo actualice.",
+  enrollFailNotAllowedTitle: "Sin permiso",
+  enrollFailNotAllowed:
+    "Tu cuenta no puede crear cuentas en este servidor. Pide permisos de administración a quien lo gestiona.",
+  enrollFailOfflineTitle: "El marco no tiene internet",
+  enrollFailOffline:
+    "El marco no consigue llegar a tu servidor. Comprueba su conexión y vuelve a intentarlo.",
+  enrollFailTitle: "La configuración no terminó",
+  enrollFail: "No se guardó nada. Puedes volver a intentarlo.",
+  frameLanguageFailed: "No se pudo cambiar el idioma.",
   frameOnline: "Marco en línea",
   facesOnTheWheel: "Caras en la rueda",
   addSomeone: "Añadir a alguien",

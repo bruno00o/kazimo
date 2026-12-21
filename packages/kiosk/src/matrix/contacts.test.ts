@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { CONTACT_EVENT_TYPE, CONTROL_ADMIN_POWER_LEVEL, contactStateKeyOf } from "@kazimo/shared";
+import {
+  CONTACT_EVENT_TYPE,
+  CONTROL_ADMIN_POWER_LEVEL,
+  contactStateKeyOf,
+  SETTINGS_EVENT_TYPE,
+} from "@kazimo/shared";
 import {
   adminPresent,
   contactsToProvision,
@@ -14,6 +19,10 @@ import {
 } from "./contacts";
 
 const FRAME = "@kazimo:example.org";
+const BOTH_ADMIN_ONLY = {
+  [CONTACT_EVENT_TYPE]: CONTROL_ADMIN_POWER_LEVEL,
+  [SETTINGS_EVENT_TYPE]: CONTROL_ADMIN_POWER_LEVEL,
+};
 const MARIA = "@maria:example.org";
 const JOAO = "@joao:example.org";
 
@@ -109,25 +118,32 @@ describe("repairedPowerLevels", () => {
     });
     expect(repaired).toEqual({
       users: { [FRAME]: 100 },
-      events: { "m.room.name": 50, [CONTACT_EVENT_TYPE]: CONTROL_ADMIN_POWER_LEVEL },
+      events: {
+        "m.room.name": 50,
+        [CONTACT_EVENT_TYPE]: CONTROL_ADMIN_POWER_LEVEL,
+        [SETTINGS_EVENT_TYPE]: CONTROL_ADMIN_POWER_LEVEL,
+      },
       state_default: 50,
       notifications: { room: 50 },
     });
   });
 
   test("no repair when the entry is already present", () => {
-    expect(repairedPowerLevels({ events: { [CONTACT_EVENT_TYPE]: 100 } })).toBeNull();
-    expect(repairedPowerLevels({ events: { [CONTACT_EVENT_TYPE]: 50 } })).toBeNull();
+    expect(
+      repairedPowerLevels({ events: { [CONTACT_EVENT_TYPE]: 100, [SETTINGS_EVENT_TYPE]: 100 } }),
+    ).toBeNull();
+    expect(
+      repairedPowerLevels({ events: { [CONTACT_EVENT_TYPE]: 50, [SETTINGS_EVENT_TYPE]: 50 } }),
+    ).toBeNull();
+    expect(repairedPowerLevels({ events: { [CONTACT_EVENT_TYPE]: 100 } })).toEqual({
+      events: { [CONTACT_EVENT_TYPE]: 100, [SETTINGS_EVENT_TYPE]: CONTROL_ADMIN_POWER_LEVEL },
+    });
   });
 
   test("repair of a missing or malformed events map", () => {
-    expect(repairedPowerLevels({})).toEqual({ events: { [CONTACT_EVENT_TYPE]: CONTROL_ADMIN_POWER_LEVEL } });
-    expect(repairedPowerLevels(null)).toEqual({
-      events: { [CONTACT_EVENT_TYPE]: CONTROL_ADMIN_POWER_LEVEL },
-    });
-    expect(repairedPowerLevels({ events: "broken" })).toEqual({
-      events: { [CONTACT_EVENT_TYPE]: CONTROL_ADMIN_POWER_LEVEL },
-    });
+    expect(repairedPowerLevels({})).toEqual({ events: BOTH_ADMIN_ONLY });
+    expect(repairedPowerLevels(null)).toEqual({ events: BOTH_ADMIN_ONLY });
+    expect(repairedPowerLevels({ events: "broken" })).toEqual({ events: BOTH_ADMIN_ONLY });
   });
 
   test("repairing twice is a no operation", () => {

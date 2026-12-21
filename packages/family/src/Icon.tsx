@@ -5,6 +5,7 @@ const DEFAULT_SIZE = 24;
 
 const catalog = {
   back: { ios: "chevron.left", android: "arrow_back" },
+  forward: { ios: "chevron.right", android: "chevron_right" },
   send: { ios: "arrow.up", android: "arrow_upward" },
   phone: { ios: "phone.fill", android: "call" },
   video: { ios: "video.fill", android: "videocam" },

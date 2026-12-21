@@ -16,6 +16,8 @@ import { KioskBridge, type KioskBridgeApi } from "./bridge";
 import { type CaptureStore, createCaptureStore } from "./capture";
 import { type DaemonConfig, daemonConfig } from "./config";
 import { Dial, type DialApi } from "./dial";
+import { Enrollment, type EnrollmentApi } from "./enroll";
+import { FrameIdentity, type FrameIdentityApi } from "./identity";
 import {
   cacheImage,
   ensureImageCacheDir,
@@ -23,6 +25,8 @@ import {
   resolveComposerTree,
   serveCachedImage,
 } from "./images";
+import { kioskConfigOf } from "./kiosk-config";
+import { type FrameLanguageApi, FrameLanguageService } from "./language";
 import { createListener, type Listener } from "./listen";
 import { Presence, type PresenceApi } from "./presence";
 import { currentWeather, imageSearchUrl } from "./tools";
@@ -57,6 +61,7 @@ const FAULT_REASON_MAX_CHARS = 500;
 const NOISY_LINES: Record<string, string> = {
   pt: "Está muito barulho, não consigo ouvir bem.",
   fr: "Il y a trop de bruit, je n'entends pas bien.",
+  es: "Hay demasiado ruido, no te oigo bien.",
   en: "It is too noisy, I cannot hear well.",
 };
 
@@ -73,10 +78,19 @@ function announcementText(lang: string, announcement: Announcement): string {
         ? `${from} enviou uma foto`
         : language === "fr"
           ? `${from} a envoyé une photo`
-          : `${from} sent a photo`;
+          : language === "es"
+            ? `${from} ha enviado una foto`
+            : `${from} sent a photo`;
     return body ? `${base}: ${body}` : `${base}.`;
   }
-  const said = language === "pt" ? "escreveu" : language === "fr" ? "a écrit" : "wrote";
+  const said =
+    language === "pt"
+      ? "escreveu"
+      : language === "fr"
+        ? "a écrit"
+        : language === "es"
+          ? "ha escrito"
+          : "wrote";
   return `${from} ${said}: ${body ?? ""}`;
 }
 
@@ -100,6 +114,13 @@ interface AgentBridge {
   endConversation(): void;
 }
 
+interface FrameState {
+  identity: FrameIdentityApi;
+  enrollment: EnrollmentApi;
+  language: FrameLanguageApi;
+  finishBootstrap: () => Promise<void>;
+}
+
 function start(
   config: DaemonConfig,
   agent: AgentBridge,
@@ -108,24 +129,22 @@ function start(
   dial: DialApi,
   presence: PresenceApi,
   captures: CaptureStore,
+  frame: FrameState,
 ) {
   const isDev = process.env.NODE_ENV !== "production";
   let latestWeather: WeatherSummary | null = null;
   let sinkOwner = 0;
   let lastNoisy = 0;
-  const {
-    host: _host,
-    port: _port,
-    ai: _ai,
-    agent: _agent,
-    wake: _wake,
-    ring: _ring,
-    chatTtlMs: _chatTtl,
-    followupWindowMs: _followup,
-    debugCapture: _debugCapture,
-    radarPort: _radarPort,
-    ...kioskConfig
-  } = config;
+  const lang = () => frame.language.current();
+  const kioskConfig = () => kioskConfigOf(config, frame.identity.current(), lang(), frame.enrollment.qr());
+  const pushConfig = () => bridge.send({ type: "config", config: kioskConfig() });
+  frame.identity.onChange(pushConfig);
+  frame.enrollment.onChange(pushConfig);
+  frame.language.onChange((next) => {
+    log(`frame language now ${next}`);
+    agent.endConversation();
+    bridge.send({ type: "lang", lang: next });
+  });
 
   const respond = async (ws: Bun.ServerWebSocket<SocketData>, frames: Uint8Array[]) => {
     const pcm = Buffer.concat(frames);
@@ -172,7 +191,7 @@ function start(
   const pipeline = async (ws: Bun.ServerWebSocket<SocketData>, wav: Uint8Array, exchange: number) => {
     const { turn } = ws.data;
     const sttStarted = Date.now();
-    const text = await transcribe(config.ai, wav, config.lang);
+    const text = await transcribe(config.ai, wav, lang());
     log(`transcription (${Date.now() - sttStarted}ms): ${text}`);
     if (!turn.admitTranscript(text, exchange)) return;
 
@@ -224,12 +243,12 @@ function start(
           .catch((error) => log(`composer failed: ${error}`));
 
     const ttsStarted = Date.now();
-    const audio = await speak(config.ai, reply.speech, config.lang);
+    const audio = await speak(config.ai, reply.speech, lang());
     if (audio) {
       log(`tts (${Date.now() - ttsStarted}ms): ${audio.byteLength} bytes`);
       if (sendVoice(ws, audio, exchange)) turn.settleNextVoice(reply.final);
     } else {
-      log(`tts skipped: no reference file and no catalog voice for "${config.lang}"`);
+      log(`tts skipped: no reference file and no catalog voice for "${lang()}"`);
     }
     await composed;
   };
@@ -238,7 +257,7 @@ function start(
     ws.send(JSON.stringify({ type: "noisy" } as DaemonToKiosk));
     if (!config.ai.key) return;
     const exchange = ws.data.turn.exchange();
-    const audio = await speak(config.ai, noisyLine(config.lang), config.lang);
+    const audio = await speak(config.ai, noisyLine(lang()), lang());
     if (audio) sendVoice(ws, audio, exchange);
   };
 
@@ -288,7 +307,7 @@ function start(
     routes: {
       "/": kioskPage,
 
-      "/api/config": () => Response.json(kioskConfig),
+      "/api/config": () => Response.json(kioskConfig()),
 
       ...(isDev && {
         "/api/bench": async () => {
@@ -363,7 +382,7 @@ function start(
             config.followupWindowMs,
           );
         }
-        const hello: DaemonToKiosk = { type: "config", config: kioskConfig };
+        const hello: DaemonToKiosk = { type: "config", config: kioskConfig() };
         ws.send(JSON.stringify(hello));
         ws.subscribe("weather");
         ws.subscribe("presence");
@@ -400,13 +419,21 @@ function start(
           dial.setLabels(msg.labels);
         } else if (msg.type === "dial-screen") {
           dial.setScreen(msg.on);
+        } else if (msg.type === "frame-settings") {
+          if (!frame.language.request(msg.settings.lang) && frame.language.pinned && msg.settings.lang)
+            log(`frame language ${msg.settings.lang} ignored: KAZIMO_LANG pins ${lang()}`);
+        } else if (msg.type === "bootstrap-done") {
+          void frame
+            .finishBootstrap()
+            .then(() => log("control room ready, bootstrap admin invited"))
+            .catch((error) => log(`bootstrap finish failed: ${error}`));
         } else if (msg.type === "history" || msg.type === "photos-result") {
           bridge.resolveRequest(msg);
         } else if (msg.type === "announce") {
           if (config.ai.key) {
-            const text = announcementText(config.lang, msg.announcement);
+            const text = announcementText(lang(), msg.announcement);
             const exchange = ws.data.turn.exchange();
-            void speak(config.ai, text, config.lang)
+            void speak(config.ai, text, lang())
               .then((audio) => {
                 if (audio) sendVoice(ws, audio, exchange);
               })
@@ -481,6 +508,15 @@ export class KioskServer extends Context.Service<
       const kioskBridge = yield* KioskBridge;
       const dial = yield* Dial;
       const presence = yield* Presence;
+      const identity = yield* FrameIdentity;
+      const enrollment = yield* Enrollment;
+      const language = yield* FrameLanguageService;
+      const frame: FrameState = {
+        identity,
+        enrollment,
+        language,
+        finishBootstrap: () => Effect.runPromise(identity.finishBootstrap()),
+      };
       const bridge: AgentBridge = {
         ask: (question) => Effect.runPromise(agent.ask(question)),
         compose: (question, reports, speech) => Effect.runPromise(agent.compose(question, reports, speech)),
@@ -504,7 +540,7 @@ export class KioskServer extends Context.Service<
 
       const server = yield* Effect.acquireRelease(
         Effect.try({
-          try: () => start(config, bridge, wakeModels, kioskBridge, dial, presence, captures),
+          try: () => start(config, bridge, wakeModels, kioskBridge, dial, presence, captures, frame),
           catch: (cause) => new ServerStartError({ cause }),
         }),
         (running) => Effect.promise(() => running.stop(true)),
