@@ -1,4 +1,11 @@
-import type { ClientLike, RecoveryState } from "@unomed/react-native-matrix-sdk";
+import type {
+  BackupState,
+  ClientLike,
+  CrossSigningResetAuthType,
+  EncryptionLike,
+  IdentityResetHandleLike,
+  RecoveryState,
+} from "@unomed/react-native-matrix-sdk";
 
 export type SecurityState = "ready" | "showKey" | "enterKey";
 
@@ -9,12 +16,14 @@ export type SecurityPrompt = Exclude<Security, { state: "ready" }>;
 export const SECURITY_READY: Security = { state: "ready" };
 
 const RECOVERY_ENABLED: RecoveryState = 1;
+const BACKUP_ENABLED: BackupState = 4;
 
 const SECURITY_DONE_KEY = "kazimo.securityDone";
 const SECURITY_DONE_VALUE = "1";
 const BACKUP_VERSION_PATH = "/_matrix/client/v3/room_keys/version";
 const NOT_FOUND = 404;
 const GROUPS_PER_ROW = 4;
+const APPROVAL_GRACE_MS = 4000;
 
 const silentProgress = { onUpdate: () => undefined };
 
@@ -42,12 +51,93 @@ export const backupExistsOnServerRaw = async (homeserver: string, accessToken: s
 export const assessSecurity = async (client: ClientLike): Promise<Security> => {
   const encryption = client.encryption();
   await encryption.waitForE2eeInitializationTasks();
-  if (await encryption.backupExistsOnServer()) {
-    return encryption.recoveryState() === RECOVERY_ENABLED ? SECURITY_READY : { state: "enterKey" };
-  }
+  if (encryption.recoveryState() === RECOVERY_ENABLED) return SECURITY_READY;
+  const holdsBackupKey = encryption.backupState() === BACKUP_ENABLED;
+  if (!holdsBackupKey && (await encryption.backupExistsOnServer())) return { state: "enterKey" };
+  return { state: "showKey", recoveryKey: await createRecoveryKey(encryption) };
+};
+
+const createRecoveryKey = async (encryption: EncryptionLike): Promise<string> => {
   const recoveryKey = await encryption.enableRecovery(true, undefined, silentProgress);
   await encryption.waitForBackupUploadSteadyState(silentProgress);
-  return { state: "showKey", recoveryKey };
+  return recoveryKey;
+};
+
+export type ResetOutcome =
+  | { kind: "reset"; recoveryKey: string }
+  | { kind: "cancelled" }
+  | { kind: "failed" };
+
+export type ApprovalBrowser = {
+  open: (url: string) => Promise<void>;
+  close: () => void;
+  wait: (ms: number) => Promise<void>;
+};
+
+export type GateScreen =
+  | { kind: "enterKey" }
+  | { kind: "resetting" }
+  | { kind: "resetStopped"; reason: "cancelled" | "failed" }
+  | { kind: "showKey"; recoveryKey: string };
+
+export const firstGateScreen = (prompt: SecurityPrompt): GateScreen =>
+  prompt.state === "showKey" ? { kind: "showKey", recoveryKey: prompt.recoveryKey } : { kind: "enterKey" };
+
+export const gateScreenAfterReset = (outcome: ResetOutcome): GateScreen =>
+  outcome.kind === "reset"
+    ? { kind: "showKey", recoveryKey: outcome.recoveryKey }
+    : { kind: "resetStopped", reason: outcome.kind };
+
+export const approvalUrlOf = (authType: CrossSigningResetAuthType): string | null =>
+  "inner" in authType ? authType.inner.info.approvalUrl : null;
+
+type Approval = "approved" | "cancelled" | "failed";
+
+const settle = (promise: Promise<void>): Promise<boolean> =>
+  promise.then(
+    () => true,
+    () => false,
+  );
+
+const approveReset = async (
+  handle: IdentityResetHandleLike,
+  url: string,
+  browser: ApprovalBrowser,
+): Promise<Approval> => {
+  const resetting = settle(handle.reset(undefined));
+  const browserClosed = settle(browser.open(url)).then(() => "closed" as const);
+  const first = await Promise.race([resetting, browserClosed]);
+  if (first !== "closed") {
+    browser.close();
+    return first ? "approved" : "failed";
+  }
+  const late = await Promise.race([resetting, browser.wait(APPROVAL_GRACE_MS).then(() => "late" as const)]);
+  if (late !== "late") return late ? "approved" : "failed";
+  await handle.cancel().catch(() => undefined);
+  await resetting;
+  return "cancelled";
+};
+
+export const resetEncryption = async (
+  client: ClientLike,
+  browser: ApprovalBrowser,
+): Promise<ResetOutcome> => {
+  try {
+    const encryption = client.encryption();
+    const handle = await encryption.resetIdentity();
+    if (handle) {
+      const url = approvalUrlOf(handle.authType());
+      if (!url) {
+        await handle.cancel().catch(() => undefined);
+        return { kind: "failed" };
+      }
+      const approval = await approveReset(handle, url, browser);
+      if (approval !== "approved") return { kind: approval };
+    }
+    return { kind: "reset", recoveryKey: await createRecoveryKey(encryption) };
+  } catch {
+    return { kind: "failed" };
+  }
 };
 
 export const isRecoveryEnabled = async (client: ClientLike): Promise<boolean> => {

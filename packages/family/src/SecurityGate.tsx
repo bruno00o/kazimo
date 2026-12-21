@@ -1,12 +1,42 @@
 import type { ClientLike } from "@unomed/react-native-matrix-sdk";
-import { useCallback, useState } from "react";
-import { Alert, Share } from "react-native";
-import { recoveryKeyRows, type SecurityPrompt, submitRecoveryKey } from "./e2ee";
+import * as WebBrowser from "expo-web-browser";
+import { useCallback, useRef, useState } from "react";
+import { Alert, AppState, Share } from "react-native";
+import {
+  type ApprovalBrowser,
+  firstGateScreen,
+  type GateScreen,
+  gateScreenAfterReset,
+  recoveryKeyRows,
+  resetEncryption,
+  type SecurityPrompt,
+  submitRecoveryKey,
+} from "./e2ee";
 import { appStrings } from "./i18n";
 import { canUsePasteboard, copySecret, pasteText } from "./pasteboard";
-import { EnterKeyView, ShowKeyView } from "./screens/recovery-key";
+import { EnterKeyView, ResetKeyView, ShowKeyView } from "./screens/recovery-key";
 
 const t = appStrings();
+
+const untilAppIsActive = (): Promise<void> =>
+  new Promise((resolve) => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      subscription.remove();
+      resolve();
+    });
+  });
+
+const approvalBrowser: ApprovalBrowser = {
+  open: async (url) => {
+    const result = await WebBrowser.openBrowserAsync(url);
+    if (result.type === WebBrowser.WebBrowserResultType.OPENED) await untilAppIsActive();
+  },
+  close: () => {
+    void WebBrowser.dismissBrowser().catch(() => undefined);
+  },
+  wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
 
 type SecurityGateProps = {
   client: ClientLike;
@@ -15,11 +45,30 @@ type SecurityGateProps = {
 };
 
 export function SecurityGate({ client, prompt, onDone }: SecurityGateProps) {
-  return prompt.state === "showKey" ? (
-    <ShowKey recoveryKey={prompt.recoveryKey} onDone={onDone} />
-  ) : (
-    <EnterKey client={client} onDone={onDone} />
-  );
+  const [screen, setScreen] = useState<GateScreen>(() => firstGateScreen(prompt));
+  const resetting = useRef(false);
+
+  const reset = useCallback(async () => {
+    if (resetting.current) return;
+    resetting.current = true;
+    setScreen({ kind: "resetting" });
+    const outcome = await resetEncryption(client, approvalBrowser);
+    resetting.current = false;
+    setScreen(gateScreenAfterReset(outcome));
+  }, [client]);
+
+  switch (screen.kind) {
+    case "showKey":
+      return <ShowKey recoveryKey={screen.recoveryKey} onDone={onDone} />;
+    case "enterKey":
+      return <EnterKey client={client} onDone={onDone} onReset={() => void reset()} />;
+    case "resetting":
+      return <ResetKeyView stopped={null} onRetry={() => undefined} onLater={() => onDone(false)} />;
+    case "resetStopped":
+      return (
+        <ResetKeyView stopped={screen.reason} onRetry={() => void reset()} onLater={() => onDone(false)} />
+      );
+  }
 }
 
 function ShowKey({ recoveryKey, onDone }: { recoveryKey: string; onDone: (completed: boolean) => void }) {
@@ -49,7 +98,15 @@ function ShowKey({ recoveryKey, onDone }: { recoveryKey: string; onDone: (comple
   );
 }
 
-function EnterKey({ client, onDone }: { client: ClientLike; onDone: (completed: boolean) => void }) {
+function EnterKey({
+  client,
+  onDone,
+  onReset,
+}: {
+  client: ClientLike;
+  onDone: (completed: boolean) => void;
+  onReset: () => void;
+}) {
   const [key, setKey] = useState("");
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -83,9 +140,9 @@ function EnterKey({ client, onDone }: { client: ClientLike; onDone: (completed: 
   const lost = useCallback(() => {
     Alert.alert(t.unlockLostTitle, t.unlockLostBody, [
       { text: t.cancel, style: "cancel" },
-      { text: t.unlockLostConfirm, style: "destructive", onPress: () => onDone(false) },
+      { text: t.unlockLostConfirm, style: "destructive", onPress: onReset },
     ]);
-  }, [onDone]);
+  }, [onReset]);
 
   return (
     <EnterKeyView

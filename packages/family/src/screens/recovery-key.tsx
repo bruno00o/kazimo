@@ -153,6 +153,45 @@ export function EnterKeyView({
   );
 }
 
+export function ResetKeyView({
+  stopped,
+  onRetry,
+  onLater,
+}: {
+  stopped: "cancelled" | "failed" | null;
+  onRetry: () => void;
+  onLater: () => void;
+}) {
+  const styles = useStyles();
+  const { color } = useTheme();
+  const insets = useSafeAreaInsets();
+  const note = stopped === "cancelled" ? t.resetCancelled : stopped === "failed" ? t.resetFailed : null;
+  return (
+    <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom + space.md }]}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <View style={styles.intro}>
+          <View style={styles.badge}>
+            <Icon name="key" color={color.onPrimary} size={KEY_ICON_SIZE} />
+          </View>
+          <AppText variant="largeTitle" accessibilityRole="header">
+            {t.resetTitle}
+          </AppText>
+          <AppText>{t.resetBody}</AppText>
+        </View>
+      </ScrollView>
+      <View style={styles.footerTight}>
+        <ErrorNote text={note} />
+        <Button
+          label={stopped ? t.tryAgain : t.unlockLostConfirm}
+          pending={stopped === null}
+          onPress={onRetry}
+        />
+        {stopped && <Button label={t.later} variant="link" onPress={onLater} />}
+      </View>
+    </View>
+  );
+}
+
 const useStyles = makeStyles(({ color }) => ({
   screen: {
     flex: 1,

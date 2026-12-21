@@ -22,7 +22,7 @@ import { ConnectionErrorView, LaunchView } from "../screens/launch";
 import { NewConversationView } from "../screens/new-conversation";
 import { NotificationsPrimerView } from "../screens/notifications-primer";
 import { PairCodeView, PairDoneView, PairScanView } from "../screens/pair";
-import { EnterKeyView, ShowKeyView } from "../screens/recovery-key";
+import { EnterKeyView, ResetKeyView, ShowKeyView } from "../screens/recovery-key";
 import { SignInView } from "../screens/sign-in";
 import { callColor, makeStyles, space } from "../theme";
 import { AppText, Group, GroupRow } from "../ui";
@@ -198,6 +198,16 @@ const ENTRIES: Entry[] = [
         onLost={ignore}
       />
     ),
+  },
+  {
+    id: "key-reset",
+    title: "Security key, resetting",
+    render: () => <ResetKeyView stopped={null} onRetry={ignore} onLater={ignore} />,
+  },
+  {
+    id: "key-reset-cancelled",
+    title: "Security key, reset not confirmed",
+    render: () => <ResetKeyView stopped="cancelled" onRetry={ignore} onLater={ignore} />,
   },
   {
     id: "notifications",

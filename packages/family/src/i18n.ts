@@ -50,6 +50,10 @@ export interface Strings {
   unlockLostTitle: string;
   unlockLostBody: string;
   unlockLostConfirm: string;
+  resetTitle: string;
+  resetBody: string;
+  resetCancelled: string;
+  resetFailed: string;
   primerTitle: string;
   primerTitleNamed: string;
   primerBody: string;
@@ -235,10 +239,14 @@ const en: Strings = {
   unlock: "Unlock",
   unlockLost: "I lost my key",
   unlockLostHint: "New messages will still arrive. Only older ones will stay unreadable.",
-  unlockLostTitle: "Continue without the key?",
+  unlockLostTitle: "Reset your security key?",
   unlockLostBody:
-    "Your older messages will stay unreadable on this phone. New messages will arrive as usual.",
-  unlockLostConfirm: "Continue without it",
+    "Your older encrypted messages will become unreadable for good, and Kazimo will give you a new security key.",
+  unlockLostConfirm: "Reset",
+  resetTitle: "Confirm the reset",
+  resetBody: "Your account page opens so you can confirm. Then come back here for your new key.",
+  resetCancelled: "The reset was not confirmed.",
+  resetFailed: "The reset did not finish. Check your connection and try again.",
   primerTitle: "Know when the frame calls you",
   primerTitleNamed: "Know when {name} calls you",
   primerBody:
@@ -432,10 +440,15 @@ const fr: Strings = {
   unlock: "Déverrouiller",
   unlockLost: "J'ai perdu ma clé",
   unlockLostHint: "Les nouveaux messages arriveront quand même. Seuls les anciens resteront illisibles.",
-  unlockLostTitle: "Continuer sans la clé\u202f?",
+  unlockLostTitle: "Réinitialiser votre clé de sécurité\u202f?",
   unlockLostBody:
-    "Vos anciens messages resteront illisibles sur ce téléphone. Les nouveaux arriveront normalement.",
-  unlockLostConfirm: "Continuer sans",
+    "Vos anciens messages chiffrés deviendront définitivement illisibles, et Kazimo vous donnera une nouvelle clé de sécurité.",
+  unlockLostConfirm: "Réinitialiser",
+  resetTitle: "Confirmez la réinitialisation",
+  resetBody:
+    "La page de votre compte s'ouvre pour que vous confirmiez. Revenez ensuite ici pour votre nouvelle clé.",
+  resetCancelled: "La réinitialisation n'a pas été confirmée.",
+  resetFailed: "La réinitialisation n'a pas abouti. Vérifiez votre connexion et réessayez.",
   primerTitle: "Sachez quand le cadre vous appelle",
   primerTitleNamed: "Sachez quand {name} vous appelle",
   primerBody:
@@ -628,9 +641,14 @@ const ptPT: Strings = {
   unlock: "Desbloquear",
   unlockLost: "Perdi a minha chave",
   unlockLostHint: "As mensagens novas continuam a chegar. Só as antigas ficam ilegíveis.",
-  unlockLostTitle: "Continuar sem a chave?",
-  unlockLostBody: "As tuas mensagens antigas ficam ilegíveis neste telemóvel. As novas chegam normalmente.",
-  unlockLostConfirm: "Continuar sem ela",
+  unlockLostTitle: "Repor a tua chave de segurança?",
+  unlockLostBody:
+    "As tuas mensagens cifradas antigas vão ficar ilegíveis para sempre, e o Kazimo dá-te uma nova chave de segurança.",
+  unlockLostConfirm: "Repor",
+  resetTitle: "Confirma a reposição",
+  resetBody: "A página da tua conta abre-se para confirmares. Depois volta aqui para receberes a nova chave.",
+  resetCancelled: "A reposição não foi confirmada.",
+  resetFailed: "A reposição não terminou. Verifica a ligação e tenta outra vez.",
   primerTitle: "Fica a saber quando a moldura te liga",
   primerTitleNamed: "Fica a saber quando {name} te liga",
   primerBody:
@@ -821,10 +839,15 @@ const es: Strings = {
   unlock: "Desbloquear",
   unlockLost: "He perdido mi clave",
   unlockLostHint: "Los mensajes nuevos seguirán llegando. Solo los antiguos quedarán ilegibles.",
-  unlockLostTitle: "¿Continuar sin la clave?",
+  unlockLostTitle: "¿Restablecer tu clave de seguridad?",
   unlockLostBody:
-    "Tus mensajes antiguos quedarán ilegibles en este móvil. Los nuevos llegarán con normalidad.",
-  unlockLostConfirm: "Continuar sin ella",
+    "Tus mensajes cifrados antiguos quedarán ilegibles para siempre, y Kazimo te dará una nueva clave de seguridad.",
+  unlockLostConfirm: "Restablecer",
+  resetTitle: "Confirma el restablecimiento",
+  resetBody:
+    "Se abre la página de tu cuenta para que lo confirmes. Luego vuelve aquí para recibir tu nueva clave.",
+  resetCancelled: "El restablecimiento no se confirmó.",
+  resetFailed: "El restablecimiento no terminó. Revisa tu conexión e inténtalo de nuevo.",
   primerTitle: "Entérate cuando el marco te llama",
   primerTitleNamed: "Entérate cuando {name} te llama",
   primerBody:
