@@ -114,6 +114,7 @@ function start(
   let sinkOwner = 0;
   let lastNoisy = 0;
   const {
+    host: _host,
     port: _port,
     ai: _ai,
     agent: _agent,
@@ -280,6 +281,7 @@ function start(
   };
 
   const server = Bun.serve<SocketData>({
+    hostname: config.host,
     port: config.port,
     development: isDev && { hmr: true, console: true },
 
