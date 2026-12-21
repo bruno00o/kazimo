@@ -895,10 +895,6 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
           { type: FRAME_EVENT_TYPE, state_key: "", content: { hasAdmin: true } },
         ],
         power_level_content_override: {
-          users: {
-            [config.userId]: CONTROL_ADMIN_POWER_LEVEL,
-            [contact.userId]: CONTROL_ADMIN_POWER_LEVEL,
-          },
           events: Object.fromEntries([...RTC_MEMBER_TYPES].map((type) => [type, RTC_MEMBER_POWER_LEVEL])),
         },
       });

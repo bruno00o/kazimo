@@ -15,7 +15,6 @@ export type RoomInvite = {
 export type FrameScope = { controlRoomId: string | null; frameUserIds: readonly string[] };
 
 const DIRECT_EVENT_TYPE = "m.direct";
-const ADMIN_POWER_LEVEL = 100;
 const RTC_MEMBER_POWER_LEVEL = 0;
 const RTC_MEMBER_EVENT_TYPES = [
   "m.rtc.member",
@@ -65,8 +64,8 @@ export const normalizeMatrixId = (input: string, defaultServer: string): string 
   return `@${localpart}:${server}`;
 };
 
-export const rtcPowerLevelOverride = (adminUserIds: readonly string[]): PowerLevels => ({
-  users: new Map(adminUserIds.map((userId) => [userId, ADMIN_POWER_LEVEL])),
+export const rtcPowerLevelOverride = (): PowerLevels => ({
+  users: new Map(),
   events: new Map(RTC_MEMBER_EVENT_TYPES.map((eventType) => [eventType, RTC_MEMBER_POWER_LEVEL])),
 });
 
@@ -135,7 +134,7 @@ export const createDirect = async (client: ClientLike, userId: string): Promise<
     visibility: new RoomVisibility.Private(),
     preset: RoomPreset.TrustedPrivateChat,
     invite: [userId],
-    powerLevelContentOverride: rtcPowerLevelOverride([client.userId(), userId]),
+    powerLevelContentOverride: rtcPowerLevelOverride(),
   });
   await rememberDirect(client, userId, roomId).catch(() => undefined);
   return roomId;
@@ -193,6 +192,6 @@ export const createGroup = async (
     visibility: new RoomVisibility.Private(),
     preset: RoomPreset.PrivateChat,
     invite: [...memberIds],
-    powerLevelContentOverride: rtcPowerLevelOverride([client.userId()]),
+    powerLevelContentOverride: rtcPowerLevelOverride(),
   });
 };

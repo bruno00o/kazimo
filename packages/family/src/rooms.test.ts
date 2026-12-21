@@ -106,7 +106,7 @@ describe("defaultServerFrom", () => {
 
 describe("rtcPowerLevelOverride", () => {
   test("sets the three rtc member event types to zero", () => {
-    const levels = rtcPowerLevelOverride([]);
+    const levels = rtcPowerLevelOverride();
     expect([...levels.events.entries()].sort()).toEqual([
       ["io.element.rtc.member", 0],
       ["m.rtc.member", 0],
@@ -114,12 +114,8 @@ describe("rtcPowerLevelOverride", () => {
     ]);
   });
 
-  test("keeps the given users at the admin level", () => {
-    const levels = rtcPowerLevelOverride(["@me:example.org", "@ana:example.org"]);
-    expect([...levels.users.entries()]).toEqual([
-      ["@me:example.org", 100],
-      ["@ana:example.org", 100],
-    ]);
+  test("lists no user, since room version 12 rejects creators and trusted invitees in power level users", () => {
+    expect([...rtcPowerLevelOverride().users.entries()]).toEqual([]);
   });
 });
 
