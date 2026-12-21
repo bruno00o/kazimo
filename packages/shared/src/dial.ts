@@ -12,10 +12,10 @@ export type DialButtonKind = (typeof DIAL_BUTTON_KINDS)[number];
 export const DIAL_ICONS = ["call", "hangup", "back", "stop", "message", "next"] as const;
 export type DialIcon = (typeof DIAL_ICONS)[number];
 
-export const DIAL_LISTEN_STATES = ["wait", "hear", "off"] as const;
+export const DIAL_LISTEN_STATES = ["wait", "hear", "think", "speak", "off"] as const;
 export type DialListenState = (typeof DIAL_LISTEN_STATES)[number];
 
-export const DIAL_CAPABILITIES = ["title", "icons", "listen", "volume", "tint", "screen"] as const;
+export const DIAL_CAPABILITIES = ["title", "icons", "listen", "volume", "tint", "screen", "sun"] as const;
 export type DialCapability = (typeof DIAL_CAPABILITIES)[number];
 
 export type DialEvent =

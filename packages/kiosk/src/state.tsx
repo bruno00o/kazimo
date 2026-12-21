@@ -1,9 +1,17 @@
-import type { KioskConfig, KioskState, Presence, WeatherSummary } from "@kazimo/shared";
+import type { DialListenState, KioskConfig, KioskState, Presence, WeatherSummary } from "@kazimo/shared";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { type AgentHandle, startAgent } from "./agent";
 import { startKiosk } from "./matrix/controller";
 
 const NOISY_HINT_MS = 4000;
+
+export interface VoiceSignal {
+  readonly s: DialListenState;
+  readonly followup: boolean;
+  readonly at: number;
+}
+
+const QUIET: VoiceSignal = { s: "off", followup: false, at: 0 };
 
 const params = new URLSearchParams(location.search);
 const forcedState = params.get("state");
@@ -20,6 +28,7 @@ const StateCtx = createContext<{
   noisy: boolean;
   config: KioskConfig | null;
   paired: boolean | null;
+  voice: VoiceSignal;
 }>({
   state: { kind: "idle", photo: null },
   setState: () => {},
@@ -30,6 +39,7 @@ const StateCtx = createContext<{
   noisy: false,
   config: null,
   paired: null,
+  voice: QUIET,
 });
 
 export function KioskStateProvider({ children }: { children: ReactNode }) {
@@ -41,6 +51,7 @@ export function KioskStateProvider({ children }: { children: ReactNode }) {
   const [noisy, setNoisy] = useState(false);
   const [config, setConfig] = useState<KioskConfig | null>(null);
   const [paired, setPaired] = useState<boolean | null>(null);
+  const [voice, setVoice] = useState<VoiceSignal>(QUIET);
   const noisyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showNoisy = useCallback(() => {
@@ -59,6 +70,10 @@ export function KioskStateProvider({ children }: { children: ReactNode }) {
       .catch(() => {});
   }, []);
 
+  const showListen = useCallback((s: DialListenState, followup: boolean) => {
+    setVoice({ s, followup, at: performance.now() });
+  }, []);
+
   useEffect(() => {
     if (forcedState) {
       const agent: AgentHandle = startAgent({
@@ -75,6 +90,7 @@ export function KioskStateProvider({ children }: { children: ReactNode }) {
         onRingStale: () => {},
         onDial: () => {},
         onVoicePlaying: () => {},
+        onListen: showListen,
       });
       return agent.stop;
     }
@@ -118,15 +134,18 @@ export function KioskStateProvider({ children }: { children: ReactNode }) {
       onRingStale: handle.dropRingTokens,
       onDial: handle.dialEvent,
       onVoicePlaying: handle.setVoicePlaying,
+      onListen: showListen,
     });
     return () => {
       agent?.stop();
       handle.stop();
     };
-  }, [showNoisy]);
+  }, [showNoisy, showListen]);
 
   return (
-    <StateCtx.Provider value={{ state, setState, lang, night, presence, weather, noisy, config, paired }}>
+    <StateCtx.Provider
+      value={{ state, setState, lang, night, presence, weather, noisy, config, paired, voice }}
+    >
       {children}
     </StateCtx.Provider>
   );

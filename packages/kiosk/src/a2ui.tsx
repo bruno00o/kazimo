@@ -1,6 +1,7 @@
 import type { A2uiIcon, A2uiNode } from "@kazimo/shared";
 import { type CSSProperties, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ICONS } from "./icons";
+import { useSunRoom } from "./sun-room";
 
 const MAX_CONTAINER_DEPTH = 3;
 const MAX_ROW_CHILDREN = 2;
@@ -228,6 +229,11 @@ export function A2uiView({ tree }: { tree: A2uiNode }) {
     if (!root || root.scrollHeight <= root.clientHeight + 1) return;
     if (fit < FIT_STEPS.length - 1) setFit(fit + 1);
     else if (budget > 1) setBudget(budget - 1);
+  });
+
+  useSunRoom(rootRef, () => {
+    const root = rootRef.current;
+    return root !== null && root.scrollHeight <= root.clientHeight + 1;
   });
 
   if (!depthPruned) return null;

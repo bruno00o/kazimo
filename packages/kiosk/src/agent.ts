@@ -6,6 +6,7 @@ import type {
   DaemonToKiosk,
   DialEvent,
   DialLabelSet,
+  DialListenState,
   HistoryMessage,
   PhotosResult,
   Presence,
@@ -16,6 +17,7 @@ import { connectDaemon } from "./link";
 import { type MicCapture, startMicCapture } from "./mic";
 import { playWake, startThinking, stopThinking } from "./sounds";
 import { createVoiceSession, type VoicePlayback } from "./voice";
+import { voiceMeter } from "./voice-meter";
 
 export interface AgentCallbacks {
   onAssistant: (tree: A2uiNode | null) => void;
@@ -31,12 +33,15 @@ export interface AgentCallbacks {
   onRingStale: (userId: string, tokens: string[]) => void;
   onDial: (event: DialEvent) => void;
   onVoicePlaying: (playing: boolean) => void;
+  onListen: (s: DialListenState, followup: boolean) => void;
 }
 
 const startSpeech = (audio: ArrayBuffer, onFinished: () => void): VoicePlayback => {
   const url = URL.createObjectURL(new Blob([audio], { type: "audio/mpeg" }));
   const element = new Audio(url);
+  const detach = voiceMeter.attach(element);
   const finish = () => {
+    detach();
     URL.revokeObjectURL(url);
     onFinished();
   };
@@ -51,6 +56,7 @@ const startSpeech = (audio: ArrayBuffer, onFinished: () => void): VoicePlayback 
       element.onended = null;
       element.onerror = null;
       element.pause();
+      detach();
       URL.revokeObjectURL(url);
     },
   };
@@ -117,6 +123,7 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
     else if (message.type === "noisy") callbacks.onNoisy();
     else if (message.type === "wake") playWake();
     else if (message.type === "thinking") (message.on ? startThinking : stopThinking)();
+    else if (message.type === "listen") callbacks.onListen(message.s, message.followup);
     else if (message.type === "answer-call") callbacks.onAnswerCall();
     else if (message.type === "activity-clear") callbacks.onActivityClear(message.what);
     else if (message.type === "place-call") callbacks.onPlaceCall(message.roomId);

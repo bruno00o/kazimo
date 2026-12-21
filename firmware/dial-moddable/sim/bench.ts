@@ -51,7 +51,7 @@ const frameOf = (line: string): Frame => {
   return {
     style: STYLE,
     labels: command?.t === "labels" ? command.labels : EMPTY_LABELS,
-    listening: { state: "off", remaining: 0 },
+    listening: { state: "off", sun: null },
     volume: null,
   };
 };

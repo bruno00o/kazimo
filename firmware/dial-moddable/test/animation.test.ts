@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DialApp } from "app";
 import { BREATH_PERIOD_MS, FADE_MS, SLIDE_MS, TRANSITION_FRAME_MS } from "motion";
+import { SUN_BOUNDS, SUN_FRAME_MS, SUN_LIFT, SUN_RADIUS, SUN_SET_MS, SUN_SPEAK_GLOW } from "sun";
 import { BREATH_BOUNDS, DialView } from "view";
 import { RecordingPoco } from "./poco";
 
@@ -173,42 +174,106 @@ describe("incoming call breath", () => {
   });
 });
 
-describe("listening ring", () => {
-  test("empties in small steps of about a pixel, at most one per 16 ms", () => {
+describe("voice sun", () => {
+  const LISTEN_BLUE = 0x8fb4ff;
+  const GREEN = 0x2fbf57;
+  const UNREAD = JSON.stringify({ t: "labels", green: "Mostrar", magenta: "", gi: "message" });
+  const STOP = JSON.stringify({ t: "labels", green: "", magenta: "Parar", mi: "stop" });
+
+  const discOf = (poco: RecordingPoco) => poco.blends.find((shape) => shape.blend === 255 && shape.bounds.width === SUN_RADIUS * 2);
+  const cueDrawn = (poco: RecordingPoco) => poco.blends.some((shape) => shape.color === GREEN && shape.bounds.y > CUE_TOP);
+
+  test("rises from below in small areas, at most one frame per 40 ms", () => {
     const { poco, run, receive } = setup();
     receive('{"t":"listen","s":"wait","ms":8000}');
     run(FADE_MS);
     poco.areas.length = 0;
     run(FADE_MS + 1000);
-    expect(poco.areas.length).toBeGreaterThan(55);
-    expect(poco.areas.length).toBeLessThanOrEqual(1000 / 16 + 1);
-    expect(poco.areas.every((area) => areaOf(area) < SCREEN_AREA / 40)).toBe(true);
+    expect(poco.areas.length).toBeGreaterThan(15);
+    expect(poco.areas.length).toBeLessThanOrEqual(1000 / SUN_FRAME_MS + 1);
+    expect(poco.areas.every((area) => areaOf(area) <= areaOf(SUN_BOUNDS))).toBe(true);
+    expect(SUN_BOUNDS.y + SUN_BOUNDS.height).toBe(240);
   });
 
-  test("a repeated wait carries on from the remaining time instead of refilling", () => {
-    const { app, run, receive, now } = setup();
-    receive('{"t":"listen","s":"wait","ms":8000}');
-    run(4000);
-    expect(app.frame(now()).listening.remaining).toBeCloseTo(0.5, 2);
-    receive('{"t":"listen","s":"wait","ms":4000}');
-    expect(app.frame(now()).listening.remaining).toBeCloseTo(0.5, 2);
-    run(6000);
-    expect(app.frame(now()).listening.remaining).toBeCloseTo(0.25, 2);
-    receive('{"t":"listen","s":"wait","ms":12000}');
-    expect(app.frame(now()).listening.remaining).toBe(1);
-  });
-
-  test("hearing speech fades the ring to its light tone instead of switching", () => {
-    const { poco, run, receive, now } = setup();
+  test("keeps its own blue while listening, even when speech is heard", () => {
+    const { app, poco, run, receive, now } = setup();
     receive('{"t":"listen","s":"wait","ms":8000}');
     run(1000);
     receive('{"t":"listen","s":"hear"}');
-    run(now() + TRANSITION_FRAME_MS + LOOP_MS);
-    const hear = poco.blends.find((shape) => shape.color === 0xd2e1ff);
-    expect(hear?.blend ?? 0).toBeGreaterThan(0);
-    expect(hear?.blend ?? 255).toBeLessThan(255);
-    run(now() + FADE_MS);
-    expect(poco.blends.find((shape) => shape.color === 0xd2e1ff)?.blend).toBe(255);
+    run(now() + 2000);
+    expect(discOf(poco)?.color).toBe(LISTEN_BLUE);
+    expect(app.frame(now()).listening.sun?.glow).toBe(0);
+  });
+
+  test("thinking lifts it once, a few pixels, and it stays there", () => {
+    const { poco, run, receive, now } = setup();
+    receive('{"t":"listen","s":"wait","ms":8000}');
+    run(2000);
+    const listening = discOf(poco)?.bounds.y ?? 0;
+    receive('{"t":"listen","s":"think"}');
+    run(now() + 2000);
+    const lifted = discOf(poco)?.bounds.y ?? 0;
+    expect(listening - lifted).toBeCloseTo(SUN_LIFT, 0);
+    run(now() + 3000);
+    expect(discOf(poco)?.bounds.y ?? 0).toBeCloseTo(lifted, 0);
+  });
+
+  test("brightens only while Kazimo speaks, with Stop still the action", () => {
+    const { app, poco, run, receive, now } = setup();
+    receive(STOP);
+    receive('{"t":"listen","s":"think"}');
+    run(now() + 2000);
+    expect(discOf(poco)?.color).toBe(LISTEN_BLUE);
+    receive('{"t":"listen","s":"speak"}');
+    run(now() + 1000);
+    expect(discOf(poco)?.color).not.toBe(LISTEN_BLUE);
+    expect(app.frame(now()).listening.sun?.glow).toBeCloseTo(SUN_SPEAK_GLOW, 2);
+    expect(app.frame(now()).labels.magenta).toBe("Parar");
+  });
+
+  test("the green cue gives way to the sun and comes back once it has set", () => {
+    const { app, poco, run, receive, now } = setup();
+    receive(UNREAD);
+    run(now() + FADE_MS + 40);
+    expect(cueDrawn(poco)).toBe(true);
+    receive('{"t":"listen","s":"wait","ms":8000}');
+    run(now() + 2000);
+    expect(cueDrawn(poco)).toBe(false);
+    receive('{"t":"listen","s":"off"}');
+    run(now() + SUN_SET_MS / 2);
+    expect(app.frame(now()).listening.sun).not.toBeNull();
+    run(now() + SUN_SET_MS + FADE_MS + 100);
+    expect(app.frame(now()).listening.sun).toBeNull();
+    app.wheel(1);
+    run(now() + 40);
+    expect(cueDrawn(poco)).toBe(true);
+  });
+
+  test("a follow-up window during the sunset brings it back up from where it was", () => {
+    const { app, run, receive, now } = setup();
+    receive('{"t":"listen","s":"speak"}');
+    run(3000);
+    receive('{"t":"listen","s":"off"}');
+    run(now() + SUN_SET_MS / 2);
+    const half = app.frame(now()).listening.sun?.rise ?? 0;
+    expect(half).toBeGreaterThan(0.2);
+    expect(half).toBeLessThan(0.8);
+    receive('{"t":"listen","s":"wait","ms":8000}');
+    run(now() + 40);
+    expect(app.frame(now()).listening.sun?.rise ?? 0).toBeGreaterThanOrEqual(half - 0.05);
+    run(now() + 2000);
+    expect(app.frame(now()).listening.sun?.rise).toBeCloseTo(1, 2);
+  });
+
+  test("the volume overlay hides it and it comes back after", () => {
+    const { poco, run, receive, now } = setup();
+    receive('{"t":"listen","s":"speak"}');
+    run(2000);
+    receive('{"t":"volume","v":6,"max":10}');
+    run(now() + 100);
+    expect(discOf(poco)).toBeUndefined();
+    run(now() + 2000);
+    expect(discOf(poco)).toBeDefined();
   });
 });
 

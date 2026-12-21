@@ -7,6 +7,7 @@ import { focusAfter } from "./faces";
 import { screenAsleep } from "./presence";
 import { AssistantScreen, PairingScreen, ScreenFor } from "./screens";
 import { KioskStateProvider, useKioskState } from "./state";
+import { sunShownOver, VoiceSun } from "./sun-layer";
 
 function cssVars(obj: object, prefix: string): [string, string][] {
   return Object.entries(obj).flatMap(([key, value]) =>
@@ -240,6 +241,7 @@ function App() {
   return (
     <>
       <FadeStack state={shown} night={nightShown} />
+      <VoiceSun hidden={veiled || !sunShownOver(shown.kind)} night={nightShown} />
       {noisy && <NoisyOverlay />}
       <div className={veiled ? "night-veil veiled" : "night-veil"} />
     </>

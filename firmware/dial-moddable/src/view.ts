@@ -5,6 +5,7 @@ import Resource from "Resource";
 import { type Glyph, glyphOutlines, type LogoShape, logoShape } from "icons";
 import { BREATH_FLOOR, clampUnit, type Step } from "motion";
 import type { IconId, Labels, ListenState, Style } from "protocol";
+import { HALO_RINGS, haloAlpha, SUN_BOUNDS, SUN_RADIUS, SUN_X, type SunLook, sunCenterY, sunVisible } from "sun";
 
 export const SCREEN_SIZE = 240;
 const CENTER = SCREEN_SIZE / 2;
@@ -17,8 +18,6 @@ const DESCENT_RATIO = 0.2;
 const LINE_PITCH_RATIO = 1.04;
 
 export const CONTENT_RADIUS = 105;
-const BAND_RADIUS = 114;
-const BAND_WIDTH = 10;
 const CUE_RADIUS = 115;
 const CUE_WIDTH = 8;
 const CUE_OUTER = CUE_RADIUS + CUE_WIDTH / 2;
@@ -214,7 +213,7 @@ interface Center {
 
 export interface Listening {
   readonly state: ListenState;
-  readonly remaining: number;
+  readonly sun: SunLook | null;
 }
 
 export interface Volume {
@@ -246,16 +245,16 @@ interface Layout {
   readonly labels: Labels;
   readonly items: readonly Item[];
   readonly edge: readonly Item[];
+  readonly beside: readonly Item[];
 }
 
 interface Scene {
   readonly style: Style;
-  readonly state: ListenState;
+  readonly raised: boolean;
   readonly level: number;
   readonly max: number;
   readonly labels: Labels;
   readonly items: readonly Item[];
-  readonly wait: boolean;
 }
 
 interface Plan {
@@ -387,12 +386,6 @@ export const arcBounds = (from: number, to: number, radius: number, halfWidth: n
   };
 };
 
-export const LISTEN_BAND = { radius: BAND_RADIUS, halfWidth: BAND_WIDTH / 2 };
-
-export const listenHead = (remaining: number) => -QUARTER + TAU * Math.min(1, Math.max(0, remaining));
-
-const RING_BOUNDS = arcBounds(0, TAU, BAND_RADIUS, BAND_WIDTH / 2);
-
 const BREATH_WIDTH_MAX = CUE_WIDTH + BREATH_SWELL;
 
 export const BREATH_BOUNDS = arcBounds(
@@ -443,7 +436,6 @@ export class DialView {
   private readonly layouts: Layout[] = [];
   private readonly scenes: Scene[] = [];
   private plan: Plan | null = null;
-  private ringItems: { readonly track: Item; readonly hear: Item } | null = null;
   private logo: LogoShape | null = null;
   private person: Rgb = PALETTE.ink;
   private readonly groundColor: number;
@@ -718,16 +710,9 @@ export class DialView {
     else this.composeRows(labels, ICON_MARKER);
     if (style === "rows") this.composeCues(labels);
     if (style !== "parity") this.composePositions(labels);
-    return remember(this.layouts, { style, labels, items: this.items, edge: this.edge });
-  }
-
-  private rings() {
-    if (!this.ringItems) {
-      const band = (rgb: Rgb) =>
-        this.shapeItem(arc(BAND_RADIUS, BAND_WIDTH, 0, TAU, Outline.LINECAP_BUTT), `r${BAND_RADIUS}`, rgb);
-      this.ringItems = { track: band(PALETTE.track), hear: band(PALETTE.hear) };
-    }
-    return this.ringItems;
+    const sunSide = `a${GREEN_BUTTON_ANGLE}`;
+    const beside = this.edge.filter((item) => !item.key.startsWith(sunSide));
+    return remember(this.layouts, { style, labels, items: this.items, edge: this.edge, beside });
   }
 
   private volumeItems(volume: Volume): Item[] {
@@ -749,19 +734,16 @@ export class DialView {
 
   private sceneOf(frame: Frame): Scene {
     const { style, labels, listening, volume } = frame;
-    const state = listening.state;
+    const raised = listening.sun !== null;
     const level = volume ? volume.level : -1;
     const max = volume ? volume.max : -1;
     for (const entry of this.scenes) {
-      if (entry.labels === labels && entry.style === style && entry.state === state && entry.level === level && entry.max === max) return entry;
+      if (entry.labels === labels && entry.style === style && entry.raised === raised && entry.level === level && entry.max === max) return entry;
     }
-    const base = { style, state, level, max, labels };
-    if (volume) return remember(this.scenes, { ...base, items: this.volumeItems(volume), wait: false });
+    const base = { style, raised, level, max, labels };
+    if (volume) return remember(this.scenes, { ...base, items: this.volumeItems(volume) });
     const layout = this.layoutOf(style, labels);
-    const items = [...layout.items];
-    if (state === "off") items.push(...layout.edge);
-    else items.push(state === "hear" ? this.rings().hear : this.rings().track);
-    return remember(this.scenes, { ...base, items, wait: state === "wait" });
+    return remember(this.scenes, { ...base, items: [...layout.items, ...(raised ? layout.beside : layout.edge)] });
   }
 
   private planOf(from: Scene, to: Scene): Plan {
@@ -785,7 +767,7 @@ export class DialView {
   }
 
   breathes(frame: Frame) {
-    return !frame.cover && frame.style === "rows" && frame.listening.state === "off" && frame.volume === null && isRinging(frame.labels);
+    return !frame.cover && frame.style === "rows" && frame.listening.sun === null && frame.volume === null && isRinging(frame.labels);
   }
 
   private titleSpan(scene: Scene) {
@@ -820,7 +802,7 @@ export class DialView {
     if (gliding) {
       area = unionRect(area, arcBounds(positionAngle(from.labels), positionAngle(to.labels), POSITION_RADIUS, POSITION_DOT_ACTIVE));
     }
-    if (plan.from.wait !== plan.to.wait) area = unionRect(area, RING_BOUNDS);
+    if (plan.from.raised !== plan.to.raised) area = unionRect(area, SUN_BOUNDS);
     return area;
   }
 
@@ -852,10 +834,18 @@ export class DialView {
     else poco.blendOutline(item.color, OPAQUE, item.outline, 0, 0);
   }
 
-  private paintWait(poco: PocoPrototype, listening: Listening, alpha: number) {
-    if (alpha <= 0 || listening.remaining <= 0) return;
-    const outline = arc(BAND_RADIUS, BAND_WIDTH, -QUARTER, listenHead(listening.remaining));
-    poco.blendOutline(this.listenColor, Math.round(clampUnit(alpha) * OPAQUE), outline, 0, 0);
+  private paintSun(poco: PocoPrototype, look: SunLook) {
+    if (!sunVisible(look)) return;
+    const y = sunCenterY(look);
+    const halo = haloAlpha(look);
+    if (halo > 0) {
+      for (const [share, weight] of HALO_RINGS) {
+        const blend = Math.round(halo * weight * OPAQUE);
+        if (blend > 0) poco.blendOutline(this.listenColor, blend, circle(SUN_X, y, SUN_RADIUS * look.haloScale * share), 0, 0);
+      }
+    }
+    const color = look.glow > 0 ? this.color(poco, mix(PALETTE.listen, PALETTE.hear, look.glow)) : this.listenColor;
+    poco.blendOutline(color, OPAQUE, circle(SUN_X, y, SUN_RADIUS), 0, 0);
   }
 
   private paintMoved(poco: PocoPrototype, origin: Item, item: Item, eased: number) {
@@ -881,7 +871,6 @@ export class DialView {
       if (gliding && item.role === "active") continue;
       this.paint(poco, item, remaining, item.role === "title" ? -slide * eased : 0, motion.breath);
     }
-    if (plan.from.wait && !plan.to.wait) this.paintWait(poco, from.listening, remaining);
     for (const item of plan.to.items) {
       if (gliding && item.role === "active") continue;
       const origin = plan.moved.get(item);
@@ -893,7 +882,6 @@ export class DialView {
       const shift = entering && item.role === "title" ? slide * (1 - eased) : 0;
       this.paint(poco, item, entering ? eased : 1, shift, motion.breath);
     }
-    if (plan.to.wait) this.paintWait(poco, to.listening, plan.from.wait ? 1 : eased);
     if (!gliding) return;
     const fromDot = plan.from.items.find((item) => item.role === "active");
     const toDot = plan.to.items.find((item) => item.role === "active");
@@ -906,7 +894,6 @@ export class DialView {
   private paintScene(poco: PocoPrototype, frame: Frame, breath: number) {
     const scene = this.sceneOf(frame);
     for (const item of scene.items) this.paintStill(poco, item, breath);
-    if (scene.wait) this.paintWait(poco, frame.listening, 1);
   }
 
   private paintCover(poco: PocoPrototype, cover: Cover) {
@@ -930,6 +917,7 @@ export class DialView {
       return;
     }
     poco.fillRectangle(this.groundColor, 0, 0, SCREEN_SIZE, SCREEN_SIZE);
+    if (frame.listening.sun && !frame.volume) this.paintSun(poco, frame.listening.sun);
     if (motion.from && motion.progress < 1) this.paintBetween(poco, motion.from, frame, motion);
     else this.paintScene(poco, frame, motion.breath);
     poco.end();

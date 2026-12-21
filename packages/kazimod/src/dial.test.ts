@@ -211,6 +211,18 @@ describe("dialListenCommand", () => {
     expect(dialListenCommand({ s: "off" }, caps)).toEqual({ t: "listen", s: "off" });
   });
 
+  test("a firmware that draws the sun follows the voice through thinking and speaking", () => {
+    const caps = new Set<DialCapability>(["listen", "sun"]);
+    expect(dialListenCommand({ s: "think" }, caps)).toEqual({ t: "listen", s: "think" });
+    expect(dialListenCommand({ s: "speak" }, caps)).toEqual({ t: "listen", s: "speak" });
+  });
+
+  test("an older ring firmware closes its ring instead of meeting a state it cannot parse", () => {
+    const caps = new Set<DialCapability>(["listen"]);
+    expect(dialListenCommand({ s: "think" }, caps)).toEqual({ t: "listen", s: "off" });
+    expect(dialListenCommand({ s: "speak" }, caps)).toEqual({ t: "listen", s: "off" });
+  });
+
   test("sends nothing to a firmware that did not announce the ring", () => {
     expect(dialListenCommand({ s: "wait", ms: 8000 }, NO_CAPS)).toBeNull();
     expect(dialListenCommand({ s: "off" }, new Set<DialCapability>(["title", "icons"]))).toBeNull();

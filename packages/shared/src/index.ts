@@ -90,7 +90,7 @@ export {
 export { type Tokens, tokens } from "./tokens";
 
 import type { A2uiIcon, A2uiNode } from "./a2ui";
-import type { DialEvent, DialLabelSet } from "./dial";
+import type { DialEvent, DialLabelSet, DialListenState } from "./dial";
 import type { PersonTint } from "./tints";
 
 export type KioskState =
@@ -181,6 +181,7 @@ export type DaemonToKiosk =
   | { type: "presence"; presence: Presence }
   | { type: "wake" }
   | { type: "thinking"; on: boolean }
+  | { type: "listen"; s: DialListenState; followup: boolean }
   | { type: "noisy" }
   | { type: "answer-call" }
   | { type: "activity-clear"; what: "unread" | "missed" }

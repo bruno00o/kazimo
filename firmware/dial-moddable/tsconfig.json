@@ -13,6 +13,7 @@
       "icons": ["./src/icons.ts"],
       "motion": ["./src/motion.ts"],
       "protocol": ["./src/protocol.ts"],
+      "sun": ["./src/sun.ts"],
       "view": ["./src/view.ts"],
       "Resource": ["./test/stubs/Resource.ts"],
       "commodetto/*": ["./test/stubs/commodetto/*"]

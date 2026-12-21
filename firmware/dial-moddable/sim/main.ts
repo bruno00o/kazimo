@@ -25,7 +25,7 @@ const frameOf = (scene: Scene): Frame => {
   return {
     style: styleOf(scene.style),
     labels,
-    listening: { state, remaining: scene.listen?.remaining ?? 0 },
+    listening: { state, sun: scene.listen?.sun ?? null },
     volume: scene.volume ? { level: scene.volume.v, max: scene.volume.max } : null,
     cover: scene.cover ?? null,
   };

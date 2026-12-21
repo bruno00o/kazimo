@@ -220,6 +220,89 @@
   color: var(--kz-color-voice);
 }
 
+.screen svg.icon-sun {
+  color: var(--ink);
+}
+
+.sun-veil {
+  position: absolute;
+  inset: 0;
+  background: var(--ground);
+  opacity: var(--sun-veil, 0);
+  pointer-events: none;
+}
+
+.idle .band {
+  opacity: calc(1 - var(--sun-dim, 0));
+}
+
+.sun {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: var(--sun-fade, 0);
+}
+
+.sun.sun-up {
+  visibility: visible;
+}
+
+.sun.sun-away {
+  opacity: 0;
+  transition: opacity calc(var(--kz-fade-inMs) * 1ms) ease;
+}
+
+.sun-sink {
+  position: absolute;
+  inset: 0;
+  transform: translateY(calc(var(--kz-size-voiceSun) * var(--sun-sink, 0)));
+  transition: transform calc(var(--kz-fade-inMs) * 1ms) ease;
+}
+
+.sun-body {
+  position: absolute;
+  width: calc(2 * var(--kz-size-voiceSun));
+  height: calc(2 * var(--kz-size-voiceSun));
+  right: calc(var(--kz-size-voiceSun) * (var(--sun-inset, 0) - 1));
+  bottom: calc(var(--kz-size-voiceSun) * (var(--sun-risen, 0) - 1));
+  transform: translateY(calc(var(--kz-size-voiceSun) * var(--sun-drop, 2)));
+}
+
+.sun-halo,
+.sun-disc {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--kz-radius-round);
+}
+
+.sun-halo {
+  opacity: var(--halo-alpha, 0);
+  transform: scale(var(--halo-scale, 1));
+  background: radial-gradient(
+    closest-side,
+    var(--kz-color-voice) 0%,
+    color-mix(in srgb, var(--kz-color-voice) 62%, transparent) 50%,
+    color-mix(in srgb, var(--kz-color-voice) 20%, transparent) 76%,
+    transparent 100%
+  );
+}
+
+.sun-disc {
+  transform: scale(var(--sun-scale, 1));
+  background: var(--kz-color-voice);
+}
+
+.sun-disc::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--kz-color-voiceHeard);
+  opacity: var(--sun-glow, 0);
+}
+
 .chip {
   display: inline-flex;
   align-items: center;
@@ -833,6 +916,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sun-sink {
+    transition: none;
+  }
+
   .rings,
   .wait-dots,
   .face,

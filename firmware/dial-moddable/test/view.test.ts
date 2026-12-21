@@ -16,7 +16,7 @@ const sizeOf = (name: string) => Number(name.split("-").at(-1));
 const frameFor = (line: string, style: Style): Frame => {
   const command = parseCommand(line);
   if (command?.t !== "labels") throw new Error(line);
-  return { style, labels: command.labels, listening: { state: "off", remaining: 0 }, volume: null };
+  return { style, labels: command.labels, listening: { state: "off", sun: null }, volume: null };
 };
 
 const MARKER_MAX = 50;

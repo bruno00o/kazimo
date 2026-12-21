@@ -6,7 +6,6 @@ import {
   breathLevel,
   durationOf,
   easeOut,
-  LISTEN_FRAME_MS,
   progressAt,
   type Step,
   slideStep,
@@ -24,15 +23,13 @@ import {
   parseCommand,
   type Style,
 } from "protocol";
+import { enterSun, SUN_BOUNDS, SUN_FRAME_MS, SUN_RESTING, type SunTimeline, sunKey, sunLookAt, sunPhaseOf, sunVisible } from "sun";
 import {
-  arcBounds,
   BREATH_BOUNDS,
   type Cover,
   type DialView,
   type Frame,
   FULL,
-  LISTEN_BAND,
-  listenHead,
   type Motion,
   type Rect,
   SCREEN_SIZE,
@@ -43,7 +40,7 @@ import {
 export const VOLUME_SHOW_MS = 1500;
 export const LISTEN_GRACE_MS = 2000;
 export const LISTEN_STALE_MS = 15000;
-const LISTEN_REDRAW_RADIANS = 1 / LISTEN_BAND.radius;
+export const VOICE_STALE_MS = 120000;
 const FULL_AREA = SCREEN_SIZE * SCREEN_SIZE;
 
 export interface Host {
@@ -58,7 +55,6 @@ interface ListenClock {
   readonly state: ListenState;
   readonly since: number;
   readonly ms: number;
-  readonly window: number;
 }
 
 interface Transition {
@@ -68,8 +64,8 @@ interface Transition {
   readonly area: Rect;
 }
 
-const OFF: ListenClock = { state: "off", since: 0, ms: 0, window: 0 };
-const UNHEARD = { state: "off", remaining: 1 } as const;
+const OFF: ListenClock = { state: "off", since: 0, ms: 0 };
+const UNHEARD = { state: "off", sun: null } as const;
 
 const sameLabels = (a: Labels, b: Labels) =>
   a.green === b.green &&
@@ -87,6 +83,10 @@ export class DialApp {
   private screenOn = true;
   private heardAt = 0;
   private listen: ListenClock = OFF;
+  private sun: SunTimeline = SUN_RESTING;
+  private raised = false;
+  private drawnSun = "";
+  private lastSunFrame = Number.NEGATIVE_INFINITY;
   private volume: { level: number; max: number; until: number } | null = null;
   private transition: Transition | null = null;
   private pending: Rect | null = null;
@@ -94,8 +94,6 @@ export class DialApp {
   private breathSince = 0;
   private drawnBreath = 1;
   private lastBreathFrame = Number.NEGATIVE_INFINITY;
-  private drawnHead = 0;
-  private lastListenFrame = Number.NEGATIVE_INFINITY;
   private frames = 0;
   private fullMs = 0;
   private partialMs = 0;
@@ -177,19 +175,23 @@ export class DialApp {
     this.lastTransitionFrame = Number.NEGATIVE_INFINITY;
   }
 
+  private setSun(now: number) {
+    this.listen = OFF;
+    this.sun = enterSun(this.sun, "rest", now);
+  }
+
   private listenTo(state: ListenState, ms: number, now: number) {
-    const current = this.listen;
-    if (state === "wait" && current.state === "wait") {
-      this.listen = { state, since: now, ms, window: ms > 0 ? Math.max(ms, current.window) : 0 };
+    if (state === "off") {
+      if (this.listen.state !== "off") this.setSun(now);
       return;
     }
-    if (state === current.state) {
-      if (state !== "off") this.listen = { ...current, since: now };
-      return;
-    }
-    this.change(now, () => {
-      this.listen = state === "off" ? OFF : { state, since: now, ms, window: ms };
-    });
+    this.sun = enterSun(this.sun, sunPhaseOf(state), now);
+    const raise = () => {
+      this.listen = { state, since: now, ms };
+      this.raised = true;
+    };
+    if (this.raised) raise();
+    else this.change(now, raise);
   }
 
   private apply(command: Command, now: number) {
@@ -256,16 +258,6 @@ export class DialApp {
     }
   }
 
-  private remainingMs(now: number) {
-    const { ms, since } = this.listen;
-    return Math.max(0, ms - (now - since));
-  }
-
-  private remaining(now: number) {
-    const { ms, window } = this.listen;
-    return ms > 0 && window > 0 ? this.remainingMs(now) / window : 1;
-  }
-
   private cover(): Cover | null {
     if (!this.screenOn) return "dark";
     return this.booting ? "logo" : null;
@@ -277,7 +269,7 @@ export class DialApp {
     return {
       style: this.style,
       labels: this.labels,
-      listening: { state: this.listen.state, remaining: this.remaining(now) },
+      listening: { state: this.listen.state, sun: this.raised ? sunLookAt(this.sun, now) : null },
       volume: this.volume ? { level: this.volume.level, max: this.volume.max } : null,
     };
   }
@@ -287,7 +279,8 @@ export class DialApp {
     if (this.labels === EMPTY_LABELS && this.listen === OFF && !this.volume) return;
     this.change(now, () => {
       this.labels = EMPTY_LABELS;
-      this.listen = OFF;
+      this.setSun(now);
+      this.raised = false;
       this.volume = null;
     });
   }
@@ -300,13 +293,20 @@ export class DialApp {
       });
     }
     const { state, since, ms } = this.listen;
-    if (state === "off") return;
-    const limit = state === "wait" && ms > 0 ? ms + LISTEN_GRACE_MS : LISTEN_STALE_MS;
-    if (now - since >= limit) {
-      this.change(now, () => {
-        this.listen = OFF;
-      });
+    if (state === "off") {
+      if (this.raised && !sunVisible(sunLookAt(this.sun, now))) {
+        this.change(now, () => {
+          this.raised = false;
+        });
+      }
+      return;
     }
+    if (now - since >= this.staleAfter(state, ms)) this.setSun(now);
+  }
+
+  private staleAfter(state: ListenState, ms: number) {
+    if (state === "wait" && ms > 0) return ms + LISTEN_GRACE_MS;
+    return state === "think" || state === "speak" ? VOICE_STALE_MS : LISTEN_STALE_MS;
   }
 
   private render(now: number, area: Rect, motion: Motion) {
@@ -349,15 +349,15 @@ export class DialApp {
       }
       motion = { ...motion, breath: level };
     }
-    if (frame.listening.state === "wait" && !frame.volume) {
-      const head = listenHead(frame.listening.remaining);
-      const moved = Math.abs(head - this.drawnHead) >= LISTEN_REDRAW_RADIANS && now - this.lastListenFrame >= LISTEN_FRAME_MS;
-      if (area || moved) {
-        area = unionRect(area, arcBounds(head, this.drawnHead, LISTEN_BAND.radius, LISTEN_BAND.halfWidth));
-        this.drawnHead = head;
-        this.lastListenFrame = now;
+    const look = frame.listening.sun;
+    if (look && !frame.volume) {
+      const key = sunKey(look);
+      if (key !== this.drawnSun && (area || now - this.lastSunFrame >= SUN_FRAME_MS)) {
+        area = unionRect(area, SUN_BOUNDS);
+        this.drawnSun = key;
+        this.lastSunFrame = now;
       }
-    }
+    } else this.drawnSun = "";
     if (area) this.render(now, area, motion);
   }
 }

@@ -132,6 +132,7 @@ export const tokens = {
     qr: "44vh",
     qrPad: "2vh",
     logo: "16vh",
+    voiceSun: "15.93vh",
   },
   ratio: {
     initial: 0.54,
@@ -154,6 +155,8 @@ export const tokens = {
     breathFloor: 0.45,
     waitSecond: 0.6,
     waitThird: 0.3,
+    sunVeil: 0.94,
+    sunNight: 0.55,
   },
   fade: {
     inMs: 1000,

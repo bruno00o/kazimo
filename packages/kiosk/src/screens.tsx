@@ -19,6 +19,7 @@ import { KazimoSymbol } from "./logo";
 import { boundName, initialOf } from "./names";
 import { screenThemeClass } from "./night";
 import { useKioskState } from "./state";
+import { useSunRoom } from "./sun-room";
 
 export const tintStyle = (tint: PersonTint): CSSProperties => {
   const tones = tonesOf(tint);
@@ -151,6 +152,7 @@ export function IdleScreen({
           {layout === "landscape" && <PhotoVeil />}
         </div>
       )}
+      <div className="sun-veil" />
       <div className="band">
         <div className="band-clock">
           <div className="clock">{timeLabel(now, locale)}</div>
@@ -310,10 +312,12 @@ export function MessageScreen({
   night: boolean;
 }) {
   const theme = screenThemeClass(night);
+  const ref = useRef<HTMLDivElement>(null);
+  useSunRoom(ref, () => true);
   if (photo) {
     const words = text || photo.caption;
     return (
-      <div className={`screen message message-photo ${theme}`}>
+      <div ref={ref} className={`screen message message-photo ${theme}`}>
         <img className="message-picture" src={photo.url} alt="" />
         <PhotoVeil />
         <div className="message-foot">
@@ -327,7 +331,7 @@ export function MessageScreen({
     );
   }
   return (
-    <div className={`screen message message-alone ${theme}`}>
+    <div ref={ref} className={`screen message message-alone ${theme}`}>
       <div className="message-sender">
         <PersonDisc person={from} className="disc-message" />
         <div className="name">{boundName(from.displayName)}</div>

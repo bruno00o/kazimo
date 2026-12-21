@@ -9,6 +9,8 @@ import {
 } from "@kazimo/shared";
 import { type DialLabelContext, dialLabelsFor } from "../../../packages/kiosk/src/dial";
 import type { Strings } from "../../../packages/kiosk/src/i18n";
+import type { ListenState } from "../src/protocol";
+import type { SunLook } from "../src/sun";
 
 export type Style = "parity" | "rows" | "pills" | "icons";
 
@@ -30,7 +32,7 @@ export interface Scene {
   modes: string;
   line: string;
   ground?: Ground;
-  listen?: { s: "wait" | "hear"; remaining: number };
+  listen?: { s: ListenState; sun: SunLook };
   volume?: { v: number; max: number };
   cover?: "logo" | "dark";
 }

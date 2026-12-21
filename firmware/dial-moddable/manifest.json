@@ -23,7 +23,8 @@
 			"./src/view",
 			"./src/icons",
 			"./src/motion",
-			"./src/protocol"
+			"./src/protocol",
+			"./src/sun"
 		],
 		"dial": "../../packages/shared/src/dial"
 	},

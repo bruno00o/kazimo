@@ -30,7 +30,9 @@ export const takeDialLines = (pending: string, chunk: string): { lines: string[]
   return { lines: parts, pending: rest.length > DIAL_MAX_LINE_LENGTH ? "" : rest };
 };
 
-export type DialListening = { readonly s: "wait"; readonly ms: number } | { readonly s: "hear" | "off" };
+export type DialListening =
+  | { readonly s: "wait"; readonly ms: number }
+  | { readonly s: "hear" | "think" | "speak" | "off" };
 
 const NO_CAPS: ReadonlySet<DialCapability> = new Set();
 
@@ -64,10 +66,16 @@ export const dialHeartbeat = (write: (command: DialCommand) => void) =>
     Effect.forever,
   );
 
+const needsSun = (listening: DialListening) => listening.s === "think" || listening.s === "speak";
+
 export const dialListenCommand = (
   listening: DialListening,
   caps: ReadonlySet<DialCapability>,
-): DialCommand | null => (caps.has("listen") ? { t: "listen", ...listening } : null);
+): DialCommand | null => {
+  if (!caps.has("listen")) return null;
+  if (needsSun(listening) && !caps.has("sun")) return { t: "listen", s: "off" };
+  return { t: "listen", ...listening };
+};
 
 const log = (message: string) => Effect.log(`dial: ${message}`);
 

@@ -1,6 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stringsFor } from "../../../packages/kiosk/src/i18n";
+import type { ListenState } from "../src/protocol";
+import { sunAfter } from "../src/sun";
 import {
   familyFaces,
   type Ground,
@@ -64,14 +66,21 @@ const pt = stringsFor("pt");
 const idleUnread = JSON.stringify({ t: "labels", green: pt.dialShowMessage, magenta: "", gi: "message" });
 const empty = JSON.stringify({ t: "labels", green: "", magenta: "" });
 const speaking = JSON.stringify({ t: "labels", green: "", magenta: pt.dialStop, mi: "stop" });
+const PING = JSON.stringify({ t: "ping" });
 const manyFaces = JSON.stringify({ t: "labels", green: pt.dialCallShort, magenta: pt.dialBack, title: PERSON, at: 7, of: 12, gi: "call", mi: "back" });
 
+const SUN_STEP_MS = 4000;
+const sunAt = (states: readonly ListenState[], seconds: number) => ({
+  s: states[states.length - 1],
+  sun: sunAfter(states, seconds, SUN_STEP_MS),
+});
+
 const EXTRAS: Omit<Scene, "id" | "group" | "lang" | "style">[] = [
-  { caption: "Écoute : micro ouvert, fenêtre pleine", modes: "listen wait (100 %)", line: empty, listen: { s: "wait", remaining: 1 } },
-  { caption: "Écoute : la moitié du temps restant", modes: "listen wait (50 %)", line: empty, listen: { s: "wait", remaining: 0.5 } },
-  { caption: "Écoute : bientôt fermé", modes: "listen wait (15 %)", line: empty, listen: { s: "wait", remaining: 0.15 } },
-  { caption: "Écoute : parole entendue", modes: "listen hear", line: empty, listen: { s: "hear", remaining: 1 } },
-  { caption: "Écoute avec un non lu en attente", modes: "listen wait + idle (non lus)", line: idleUnread, listen: { s: "wait", remaining: 0.6 } },
+  { caption: "Réveil : le soleil se lève", modes: "listen wait (0,7 s)", line: empty, listen: sunAt(["wait"], 0.7) },
+  { caption: "Écoute : le halo respire", modes: "listen wait (2,4 s)", line: empty, listen: sunAt(["wait"], 2.4) },
+  { caption: "Réflexion : le soleil monte une fois", modes: "listen think", line: empty, listen: sunAt(["wait", "hear", "think"], 1.6) },
+  { caption: "Réponse : le soleil s'éclaire, Stop reste l'action", modes: "listen speak", line: speaking, listen: sunAt(["wait", "hear", "think", "speak"], 1.2) },
+  { caption: "Écoute avec un non lu : l'arc vert s'efface", modes: "listen wait + idle (non lus)", line: idleUnread, listen: sunAt(["wait"], 2.4) },
   { caption: "Volume 3 sur 10 pendant la voix", modes: "volume 3/10", line: speaking, volume: { v: 3, max: 10 } },
   { caption: "Volume 8 sur 10", modes: "volume 8/10", line: speaking, volume: { v: 8, max: 10 } },
   { caption: "Volume coupé", modes: "volume 0/10", line: speaking, volume: { v: 0, max: 10 } },
@@ -130,8 +139,6 @@ const ROBUSTNESS: Omit<Scene, "group" | "lang" | "style">[] = [
 for (const scene of ROBUSTNESS) scenes.push({ ...scene, group: "robustesse", lang: "pt", style: "rows" });
 
 const screenLine = (on: boolean) => JSON.stringify({ t: "screen", on });
-const PING = JSON.stringify({ t: "ping" });
-
 const ANIMATIONS: Animation[] = [
   {
     id: "glissement",
@@ -158,18 +165,27 @@ const ANIMATIONS: Animation[] = [
     ],
   },
   {
-    id: "anneau",
-    caption: "Écoute : l'anneau se vide en continu, puis la parole entendue",
+    id: "soleil",
+    caption: "Voix : le soleil se lève, respire, monte une fois, s'éclaire pendant la réponse, puis se couche",
     style: "rows",
     every: 40,
     from: 200,
-    until: 6200,
-    strip: { from: 400, until: 6000, every: 400 },
+    until: 11600,
+    strip: { from: 400, until: 11200, every: 400 },
     cues: [
       { at: 0, line: idleUnread },
       { at: 400, line: '{"t":"listen","s":"wait","ms":6000}' },
-      { at: 4400, line: '{"t":"listen","s":"hear"}' },
-      { at: 5400, line: '{"t":"listen","s":"off"}' },
+      { at: 2000, line: PING },
+      { at: 2800, line: '{"t":"listen","s":"hear"}' },
+      { at: 3800, line: '{"t":"listen","s":"think"}' },
+      { at: 4000, line: PING },
+      { at: 5400, line: speaking },
+      { at: 5400, line: '{"t":"listen","s":"speak"}' },
+      { at: 6000, line: PING },
+      { at: 8000, line: PING },
+      { at: 8200, line: idleUnread },
+      { at: 8200, line: '{"t":"listen","s":"off"}' },
+      { at: 10000, line: PING },
     ],
   },
   {
@@ -263,7 +279,10 @@ writeFileSync(
   readonly style: string;
   readonly line: string;
   readonly ground?: string;
-  readonly listen?: { readonly s: string; readonly remaining: number };
+  readonly listen?: {
+    readonly s: string;
+    readonly sun: { readonly rise: number; readonly lift: number; readonly haloScale: number; readonly halo: number; readonly glow: number };
+  };
   readonly volume?: { readonly v: number; readonly max: number };
   readonly cover?: "logo" | "dark";
 }

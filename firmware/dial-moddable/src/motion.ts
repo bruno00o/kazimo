@@ -7,7 +7,6 @@ export const BREATH_FLOOR = 0.45;
 export const TRANSITION_FRAME_MS = 20;
 export const BREATH_FRAME_MS = 40;
 export const BREATH_REDRAW_STEP = 1 / 32;
-export const LISTEN_FRAME_MS = 16;
 
 export type Step = -1 | 0 | 1;
 

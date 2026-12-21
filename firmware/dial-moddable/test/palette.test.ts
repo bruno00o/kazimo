@@ -33,7 +33,7 @@ const labelsOf = (line: string): Labels => {
 const frameOf = (line: string, style: Style = "rows"): Frame => ({
   style,
   labels: labelsOf(line),
-  listening: { state: "off", remaining: 0 },
+  listening: { state: "off", sun: null },
   volume: null,
 });
 

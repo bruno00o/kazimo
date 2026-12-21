@@ -35,6 +35,8 @@ describe("commands from the host", () => {
     expect(parseCommand(encodeDialCommand({ t: "listen", s: "wait", ms: 3680 }))).toEqual({ t: "listen", state: "wait", ms: 3680 });
     expect(parseCommand(encodeDialCommand({ t: "listen", s: "hear" }))).toEqual({ t: "listen", state: "hear", ms: 0 });
     expect(parseCommand(encodeDialCommand({ t: "listen", s: "off" }))).toEqual({ t: "listen", state: "off", ms: 0 });
+    expect(parseCommand(encodeDialCommand({ t: "listen", s: "think" }))).toEqual({ t: "listen", state: "think", ms: 0 });
+    expect(parseCommand(encodeDialCommand({ t: "listen", s: "speak" }))).toEqual({ t: "listen", state: "speak", ms: 0 });
     const rich = encodeDialCommand({ t: "labels", green: "Ligar", magenta: "Voltar", title: "João", at: 2, of: 5, gi: "call", mi: "back" });
     expect(parseCommand(rich)).toEqual({
       t: "labels",
@@ -88,7 +90,7 @@ describe("commands from the host", () => {
 
 describe("events to the host", () => {
   test("the firmware advertises the person colour and the night screen", () => {
-    expect(hello()).toEqual({ t: "hello", fw: "2.2.0-moddable", caps: ["title", "icons", "listen", "volume", "tint", "screen"] });
+    expect(hello()).toEqual({ t: "hello", fw: "2.3.0-moddable", caps: ["title", "icons", "listen", "volume", "tint", "screen", "sun"] });
     expect(CAPABILITIES).toContain("tint");
     expect(CAPABILITIES).toContain("screen");
   });
@@ -96,8 +98,8 @@ describe("events to the host", () => {
   test("the daemon parser accepts every event the firmware sends, capabilities included", () => {
     expect(parseDialEvent(encode(hello()))).toEqual({
       t: "hello",
-      fw: "2.2.0-moddable",
-      caps: ["title", "icons", "listen", "volume", "tint", "screen"],
+      fw: "2.3.0-moddable",
+      caps: ["title", "icons", "listen", "volume", "tint", "screen", "sun"],
     });
     expect(parseDialEvent(encode({ t: "wheel", d: -1 }))).toEqual({ t: "wheel", d: -1 });
     expect(parseDialEvent(encode({ t: "button", b: "magenta", k: "release" }))).toEqual({ t: "button", b: "magenta", k: "release" });

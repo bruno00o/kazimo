@@ -31,7 +31,7 @@ export interface ListenerCallbacks {
   onUtterance(frames: Uint8Array[], meta: UtteranceMeta): void;
   onScore?(score: number, rms: number): void;
   onRearm?(): void;
-  onWindowOpen?(waitMs: number): void;
+  onWindowOpen?(waitMs: number, followup: boolean): void;
   onSpeech?(): void;
   onWindowClose?(): void;
 }
@@ -92,7 +92,7 @@ export function createListener(
     speechSeen = false;
     maxSpeechRms = 0;
     vad.reset();
-    callbacks.onWindowOpen?.(followup ? followupAbortMs : NO_SPEECH_ABORT_MS - windowMs);
+    callbacks.onWindowOpen?.(followup ? followupAbortMs : NO_SPEECH_ABORT_MS - windowMs, followup);
   };
 
   const openWindow = () => {

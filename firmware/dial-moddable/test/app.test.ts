@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { DIAL_HEARTBEAT_MS, DIAL_SILENCE_MS } from "dial";
-import { DialApp, LISTEN_GRACE_MS, LISTEN_STALE_MS, VOLUME_SHOW_MS } from "app";
+import { DialApp, LISTEN_GRACE_MS, LISTEN_STALE_MS, VOICE_STALE_MS, VOLUME_SHOW_MS } from "app";
 import { FADE_MS } from "motion";
+import { SUN_SET_MS } from "sun";
 import { DialView } from "view";
 import { RecordingPoco } from "./poco";
 
@@ -23,7 +24,7 @@ const setup = () => {
   return { app, sent, screens, poco, at, receive: (line: string) => app.receive(line, clock) };
 };
 
-const HELLO = { t: "hello", fw: "2.2.0-moddable", caps: ["title", "icons", "listen", "volume", "tint", "screen"] };
+const HELLO = { t: "hello", fw: "2.3.0-moddable", caps: ["title", "icons", "listen", "volume", "tint", "screen", "sun"] };
 const RINGING = '{"t":"labels","green":"Atender","magenta":"Recusar","title":"João","gi":"call","mi":"hangup"}';
 const LIVE = '{"t":"labels","green":"","magenta":""}';
 const CREAM = 0xf2efe9;
@@ -74,22 +75,42 @@ describe("dial app", () => {
     expect(sent).toEqual([{ t: "wheel", d: 1 }, { t: "button", b: "green", k: "press" }, { t: "maintenance" }]);
   });
 
-  test("the listening ring animates in small areas and repairs itself", () => {
+  test("the voice sun rises in small areas and sets on its own when the window closes", () => {
     const { app, poco, receive, at } = setup();
+    const run = (from: number, until: number) => {
+      for (let ms = from; ms <= until; ms += 2) {
+        if (ms % DIAL_HEARTBEAT_MS === 0) receive('{"t":"ping"}');
+        at(ms);
+      }
+    };
     app.start();
     receive(LIVE);
-    receive('{"t":"listen","s":"wait","ms":4000}');
-    for (let ms = 0; ms <= FADE_MS; ms += 2) at(ms);
+    receive('{"t":"listen","s":"wait","ms":2000}');
+    run(0, FADE_MS);
     poco.areas.length = 0;
-    for (let ms = FADE_MS + 2; ms <= 1000; ms += 2) at(ms);
-    expect(poco.areas.length).toBeGreaterThan(40);
-    expect(poco.areas.every((area) => area.width * area.height < (240 * 240) / 20)).toBe(true);
+    run(FADE_MS + 2, 1000);
+    expect(poco.areas.length).toBeGreaterThan(15);
+    expect(poco.areas.every((area) => area.width * area.height < (240 * 240) / 4)).toBe(true);
     expect(app.frame(1000).listening.state).toBe("wait");
-    at(4000 + LISTEN_GRACE_MS);
-    expect(app.frame(4000 + LISTEN_GRACE_MS).listening.state).toBe("off");
-    receive('{"t":"listen","s":"hear"}');
-    at(4000 + LISTEN_GRACE_MS + LISTEN_STALE_MS);
-    expect(app.frame(0).listening.state).toBe("off");
+    const closed = 2000 + LISTEN_GRACE_MS;
+    run(1002, closed);
+    expect(app.frame(closed).listening.state).toBe("off");
+    expect(app.frame(closed).listening.sun).not.toBeNull();
+    run(closed + 2, closed + SUN_SET_MS + 40);
+    expect(app.frame(closed + SUN_SET_MS + 40).listening.sun).toBeNull();
+  });
+
+  test("a voice that never says it stopped still sets after a long while", () => {
+    const { app, receive, at } = setup();
+    app.start();
+    receive(LIVE);
+    receive('{"t":"listen","s":"speak"}');
+    for (let ms = DIAL_HEARTBEAT_MS; ms <= VOICE_STALE_MS; ms += DIAL_HEARTBEAT_MS) {
+      receive('{"t":"ping"}');
+      at(ms);
+      if (ms === LISTEN_STALE_MS + DIAL_HEARTBEAT_MS) expect(app.frame(ms).listening.state).toBe("speak");
+    }
+    expect(app.frame(VOICE_STALE_MS).listening.state).toBe("off");
   });
 
   test("the volume overlay goes away on its own", () => {

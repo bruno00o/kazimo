@@ -27,6 +27,7 @@ import { createListener, type Listener } from "./listen";
 import { Presence, type PresenceApi } from "./presence";
 import { currentWeather, imageSearchUrl } from "./tools";
 import { createVoiceTurn, type VoiceTurn } from "./turn";
+import { createVoiceState, type VoiceSignal, type VoiceState } from "./voice-state";
 import { defaultWakeModelPath, loadWakeModels, type WakeModels } from "./wake";
 
 export class ServerStartError extends Schema.TaggedError<ServerStartError>()("ServerStartError", {
@@ -89,6 +90,7 @@ interface SocketData {
   capture: Uint8Array[] | null;
   listener: Listener | null;
   turn: VoiceTurn;
+  voice: VoiceState | null;
 }
 
 interface AgentBridge {
@@ -133,11 +135,28 @@ function start(
     if (!config.ai.key) return;
 
     ws.send(JSON.stringify({ type: "thinking", on: true } as DaemonToKiosk));
+    ws.data.voice?.thinking(true);
     try {
       await pipeline(ws, wav, ws.data.turn.exchange());
     } finally {
       ws.send(JSON.stringify({ type: "thinking", on: false } as DaemonToKiosk));
+      ws.data.voice?.thinking(false);
     }
+  };
+
+  const showVoice = (ws: Bun.ServerWebSocket<SocketData>, signal: VoiceSignal) => {
+    dial.listen(signal.s === "wait" ? { s: "wait", ms: signal.ms } : signal);
+    const message: DaemonToKiosk = {
+      type: "listen",
+      s: signal.s,
+      followup: signal.s === "wait" && signal.followup,
+    };
+    ws.send(JSON.stringify(message));
+  };
+
+  const scheduleVoice = (run: () => void, delayMs: number) => {
+    const timer = setTimeout(run, delayMs);
+    return () => clearTimeout(timer);
   };
 
   const sendVoice = (ws: Bun.ServerWebSocket<SocketData>, audio: Uint8Array, exchange: number) => {
@@ -249,6 +268,7 @@ function start(
       id: Date.now(),
       capture: null,
       listener: null,
+      voice: null,
       turn: createVoiceTurn({
         listener: () => data.listener,
         conversationAlive: agent.conversationAlive,
@@ -305,6 +325,7 @@ function start(
         log(`kiosk connected (${ws.data.id})`);
         sinkOwner = ws.data.id;
         bridge.setSink((message) => ws.send(JSON.stringify(message)));
+        ws.data.voice = createVoiceState((signal) => showVoice(ws, signal), scheduleVoice);
         if (wakeModels) {
           ws.data.listener = createListener(
             wakeModels,
@@ -327,14 +348,14 @@ function start(
               onScore(score, rms) {
                 log(`wake score ${score.toFixed(2)} rms ${Math.round(rms)}`);
               },
-              onWindowOpen(waitMs) {
-                dial.listen({ s: "wait", ms: waitMs });
+              onWindowOpen(waitMs, followup) {
+                ws.data.voice?.windowOpened(waitMs, followup);
               },
               onSpeech() {
-                dial.listen({ s: "hear" });
+                ws.data.voice?.speechHeard();
               },
               onWindowClose() {
-                dial.listen({ s: "off" });
+                ws.data.voice?.windowClosed();
               },
             },
             config.followupWindowMs,
@@ -389,13 +410,20 @@ function start(
               })
               .catch((error) => log(`announce failed: ${error}`));
           }
-        } else if (msg.type === "playback-start") ws.data.turn.voiceStarted();
-        else if (msg.type === "playback-end") ws.data.turn.voiceEnded();
-        else if (msg.type === "voice-stopped") {
+        } else if (msg.type === "playback-start") {
+          ws.data.voice?.voice(true);
+          ws.data.turn.voiceStarted();
+        } else if (msg.type === "playback-end") {
+          ws.data.voice?.voice(false);
+          ws.data.turn.voiceEnded();
+        } else if (msg.type === "voice-stopped") {
+          ws.data.voice?.voice(false);
           ws.data.turn.voiceStopped();
           ws.send(JSON.stringify({ type: "voice-stop-ack" } as DaemonToKiosk));
-        } else if (msg.type === "call-state") ws.data.turn.callChanged(msg.active);
-        else if (msg.type === "fault") log(`kiosk fault: ${msg.reason.slice(0, FAULT_REASON_MAX_CHARS)}`);
+        } else if (msg.type === "call-state") {
+          if (msg.active) ws.data.voice?.reset();
+          ws.data.turn.callChanged(msg.active);
+        } else if (msg.type === "fault") log(`kiosk fault: ${msg.reason.slice(0, FAULT_REASON_MAX_CHARS)}`);
         else if (msg.type === "capture-start") {
           if (ws.data.listener) ws.data.listener.forceStart();
           else ws.data.capture = [];
@@ -410,6 +438,7 @@ function start(
       },
       close(ws) {
         log(`kiosk disconnected (${ws.data.id})`);
+        ws.data.voice?.dispose();
         if (sinkOwner === ws.data.id) bridge.setSink(null);
       },
     },

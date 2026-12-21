@@ -21,9 +21,13 @@ const MESSAGE =
 export type KioskIcon = (props: { className?: string }) => ReactNode;
 
 const icon =
-  (body: ReactNode): KioskIcon =>
+  (body: ReactNode, base?: string): KioskIcon =>
   ({ className }) => (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+    <svg
+      className={[base, className].filter(Boolean).join(" ") || undefined}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
       {body}
     </svg>
   );
@@ -38,6 +42,7 @@ export const SunIcon = icon(
       d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
     />
   </>,
+  "icon-sun",
 );
 
 export const CloudIcon = icon(<path fill="currentColor" d={CLOUD} />);
