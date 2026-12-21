@@ -3,6 +3,7 @@ import { hitsIn, needlesOf, occurrences, parseDotenv, releaseEnvProblems } from 
 
 const TOKEN = "syt_fake_token_for_tests_only";
 const HOMESERVER = "https://matrix.example.org";
+const GATEWAY = "https://push.example.org";
 
 const DOTENV = [
   `EXPO_PUBLIC_HOMESERVER=${HOMESERVER}`,
@@ -78,7 +79,15 @@ describe("releaseEnvProblems", () => {
   const base = { EXPO_NO_DOTENV: "1", KAZIMO_IOS_BUILD_NUMBER: "202612121530" };
 
   test("accepts a clean release environment with explicit public settings", () => {
-    expect(releaseEnvProblems({ ...base, EXPO_PUBLIC_HOMESERVER: HOMESERVER })).toEqual([]);
+    expect(
+      releaseEnvProblems({ ...base, EXPO_PUBLIC_HOMESERVER: HOMESERVER, EXPO_PUBLIC_PUSH_GATEWAY: GATEWAY }),
+    ).toEqual([]);
+  });
+
+  test("refuses a build without a push gateway, since notifications would silently never register", () => {
+    expect(releaseEnvProblems(base)).toEqual([
+      "EXPO_PUBLIC_PUSH_GATEWAY is missing, so the app would never register for notifications",
+    ]);
   });
 
   test("refuses dotenv loading, a missing build number and dev-only settings, naming them only", () => {

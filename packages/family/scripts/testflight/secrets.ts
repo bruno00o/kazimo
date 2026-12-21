@@ -116,6 +116,9 @@ export const releaseEnvProblems = (env: Readonly<Record<string, string | undefin
   }
   const build = env.KAZIMO_IOS_BUILD_NUMBER ?? "";
   if (!BUILD_NUMBER.test(build)) problems.push("KAZIMO_IOS_BUILD_NUMBER is missing or malformed");
+  if (!env.EXPO_PUBLIC_PUSH_GATEWAY) {
+    problems.push("EXPO_PUBLIC_PUSH_GATEWAY is missing, so the app would never register for notifications");
+  }
   for (const [name, value] of Object.entries(env)) {
     if (!name.startsWith(PUBLIC_PREFIX) || value === undefined || value === "") continue;
     if ((LOCAL_ONLY as readonly string[]).includes(name)) {
