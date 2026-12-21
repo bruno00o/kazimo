@@ -6,6 +6,7 @@ import {
   canDemote,
   contactsOf,
   controlLinkFrom,
+  directRoomBesidesControl,
   frameLinkFromState,
   frameLinkOf,
   frameMarkerOf,
@@ -377,5 +378,18 @@ describe("controlLinkFrom", () => {
   test("refuses a control room created by anyone else", () => {
     expect(controlLinkFrom(CONTROL_ROOM, [created(), marker()], ME, "@other:matrix.example.org")).toBeNull();
     expect(controlLinkFrom(CONTROL_ROOM, [created()], ME, FRAME)).toBeNull();
+  });
+});
+
+describe("directRoomBesidesControl", () => {
+  const link = { frameUserId: FRAME, controlRoomId: CONTROL_ROOM };
+
+  test("the control room is never taken as the direct room with the frame", () => {
+    expect(directRoomBesidesControl(CONTROL_ROOM, link)).toBeNull();
+  });
+
+  test("keeps a real direct room and an absent one", () => {
+    expect(directRoomBesidesControl("!dm:matrix.example.org", link)).toBe("!dm:matrix.example.org");
+    expect(directRoomBesidesControl(null, link)).toBeNull();
   });
 });

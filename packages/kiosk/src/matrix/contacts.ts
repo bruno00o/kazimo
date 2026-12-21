@@ -2,6 +2,7 @@ import {
   assignTints,
   CONTACT_EVENT_TYPE,
   CONTROL_ADMIN_POWER_LEVEL,
+  type Contact,
   type ContactContent,
   contactContentWithTint,
   contactOf,
@@ -13,6 +14,7 @@ import {
   type TintClaim,
   tintOfContent,
 } from "@kazimo/shared";
+import { type FaceEntry, type FaceRoom, faceEntries } from "../faces";
 
 export interface ContactStateEntry {
   stateKey: string;
@@ -125,4 +127,69 @@ export const tintWrites = (entries: readonly ContactStateEntry[]): TintWrite[] =
     if (!contact || contact.tint || !tint) return [];
     return [{ stateKey: entry.stateKey, content: contactContentWithTint(entry.content, tint) }];
   });
+};
+
+export const contactSnapshot = (
+  rooms: readonly FaceRoom[],
+  selfId: string,
+  hidden: ReadonlySet<string>,
+  nameOf: (entry: FaceEntry) => string,
+): Contact[] =>
+  faceEntries(rooms, selfId, hidden).map((entry) => ({
+    userId: entry.userId,
+    displayName: nameOf(entry),
+    roomId: entry.roomId,
+  }));
+
+export interface RoomAuthority {
+  creatorId: string | null;
+  createContent: unknown;
+  powerLevels: unknown;
+}
+
+const stringsIn = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+
+const recordOf = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+
+const creatorsOf = (authority: RoomAuthority): Set<string> => {
+  const creators = new Set(stringsIn(recordOf(authority.createContent).additional_creators));
+  if (authority.creatorId) creators.add(authority.creatorId);
+  return creators;
+};
+
+export const controlAdminsOf = (
+  authority: RoomAuthority,
+  memberIds: readonly string[],
+  selfId: string,
+): string[] => {
+  const creators = creatorsOf(authority);
+  const users = recordOf(recordOf(authority.powerLevels).users);
+  return memberIds.filter((memberId) => {
+    if (memberId === selfId) return false;
+    if (creators.has(memberId)) return true;
+    const level = users[memberId];
+    return typeof level === "number" && level >= CONTROL_ADMIN_POWER_LEVEL;
+  });
+};
+
+export const adminContactSeed = (
+  entries: readonly ContactStateEntry[],
+  adminIds: readonly string[],
+): string | null => {
+  if (entries.length > 0 || adminIds.length !== 1) return null;
+  return adminIds[0] ?? null;
+};
+
+const localpartOf = (userId: string): string => {
+  const separator = userId.indexOf(":");
+  return userId.slice(userId.startsWith("@") ? 1 : 0, separator === -1 ? undefined : separator);
+};
+
+export const adminContactContent = (displayName: unknown, userId: string): ContactContent => {
+  const name = typeof displayName === "string" ? displayName.trim() : "";
+  return { name: name.length > 0 ? name : localpartOf(userId) };
 };

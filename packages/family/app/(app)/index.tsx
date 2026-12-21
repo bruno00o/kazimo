@@ -39,7 +39,7 @@ export default function Home() {
   const [invites, setInvites] = useState<RoomInvite[]>([]);
   const [working, setWorking] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
-  const { tintOf } = frame;
+  const { tintOf, refresh: refreshFrame } = frame;
 
   const scope = useMemo(
     () =>
@@ -59,10 +59,10 @@ export default function Home() {
 
   const refreshInvites = useCallback(() => {
     if (!frame.loaded) return;
-    void pendingInvites(client, scope)
+    void pendingInvites(client, scope, refreshFrame)
       .then(setInvites)
       .catch(() => {});
-  }, [client, scope, frame.loaded]);
+  }, [client, scope, frame.loaded, refreshFrame]);
 
   const refresh = useCallback(() => {
     refreshList();

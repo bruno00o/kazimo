@@ -350,11 +350,15 @@ const scanFrameDirectRoom = async (client: ClientLike): Promise<string | null> =
   return null;
 };
 
+export const directRoomBesidesControl = (roomId: string | null, link: FrameLink): string | null =>
+  roomId === link.controlRoomId ? null : roomId;
+
 export const frameDirectRoom = async (client: ClientLike): Promise<string | null> => {
   const link = await frameLink(client).catch(() => null);
   if (link) {
     const known = await existingDirectRoom(client, link.frameUserId).catch(() => null);
-    if (known) return known;
+    const direct = directRoomBesidesControl(known, link);
+    if (direct) return direct;
   }
   return scanFrameDirectRoom(client);
 };

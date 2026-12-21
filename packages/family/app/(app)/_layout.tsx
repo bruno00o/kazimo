@@ -1,11 +1,12 @@
 import type { ClientLike } from "@unomed/react-native-matrix-sdk";
 import { Stack } from "expo-router";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { frameAccess, profileName } from "../../src/frame";
-import { FrameProvider } from "../../src/frame-context";
+import { FrameProvider, useFrame } from "../../src/frame-context";
 import { modalPresentation, sheetPresentation, useHeaderOptions } from "../../src/header";
 import { photoUri } from "../../src/media";
 import { MediaProvider } from "../../src/media-context";
+import { publishVoipToken } from "../../src/pushkit";
 import { SessionProvider, useSession } from "../../src/session-context";
 
 const frameNameOf = async (client: ClientLike): Promise<string | null> => {
@@ -16,10 +17,23 @@ const frameNameOf = async (client: ClientLike): Promise<string | null> => {
   return name.length > 0 ? name : null;
 };
 
+function VoipTokenOnFrameRoom() {
+  const { client, identity } = useSession();
+  const { roomId } = useFrame();
+  useEffect(() => {
+    if (!roomId || !identity.deviceId) return;
+    void publishVoipToken(client, identity.deviceId).catch((error) =>
+      console.error("voip token publish failed", error),
+    );
+  }, [client, identity.deviceId, roomId]);
+  return null;
+}
+
 function SessionScope({ children }: { children: ReactNode }) {
   const { client } = useSession();
   return (
     <FrameProvider client={client}>
+      <VoipTokenOnFrameRoom />
       <MediaProvider resolve={(ref, edge) => photoUri(client, ref, edge)}>{children}</MediaProvider>
     </FrameProvider>
   );

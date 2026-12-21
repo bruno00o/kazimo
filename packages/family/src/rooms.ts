@@ -159,13 +159,34 @@ const inviteOf = async (room: RoomLike): Promise<RoomInvite> => {
   };
 };
 
-export const pendingInvites = async (client: ClientLike, scope: FrameScope): Promise<RoomInvite[]> => {
+export const joinFrameInvites = async (
+  client: Pick<ClientLike, "joinRoomById">,
+  invites: readonly RoomInvite[],
+  scope: FrameScope,
+  onFrameJoined: () => void,
+): Promise<RoomInvite[]> => {
+  const fromFrame = invites.filter((invite) => isFrameInvite(invite, scope));
+  const joined = await Promise.all(
+    fromFrame.map((invite) =>
+      client
+        .joinRoomById(invite.roomId)
+        .then(() => true)
+        .catch(() => false),
+    ),
+  );
+  if (joined.includes(true)) onFrameJoined();
+  return invites.filter((invite) => !isFrameInvite(invite, scope));
+};
+
+export const pendingInvites = async (
+  client: ClientLike,
+  scope: FrameScope,
+  onFrameJoined: () => void = () => {},
+): Promise<RoomInvite[]> => {
   const { Membership } = await sdk();
   const invited = client.rooms().filter((room) => room.membership() === Membership.Invited);
   const invites = await Promise.all(invited.map(inviteOf));
-  const fromFrame = invites.filter((invite) => isFrameInvite(invite, scope));
-  await Promise.all(fromFrame.map((invite) => client.joinRoomById(invite.roomId).catch(() => undefined)));
-  return invites.filter((invite) => !isFrameInvite(invite, scope));
+  return joinFrameInvites(client, invites, scope, onFrameJoined);
 };
 
 export const acceptInvite = async (client: ClientLike, roomId: string): Promise<void> => {

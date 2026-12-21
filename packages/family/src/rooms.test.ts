@@ -3,6 +3,7 @@ import {
   defaultServerFrom,
   directRoomsOf,
   isFrameInvite,
+  joinFrameInvites,
   localpartOf,
   normalizeMatrixId,
   type RoomInvite,
@@ -207,5 +208,61 @@ describe("isFrameInvite", () => {
   test("asks for everything when no frame is known", () => {
     const unpaired = { controlRoomId: null, frameUserIds: [] };
     expect(isFrameInvite(invite("!dm:example.org", FRAME), unpaired)).toBe(false);
+  });
+});
+
+describe("joinFrameInvites", () => {
+  const FRAME = "@frame:example.org";
+  const CONTROL_ROOM = "!control:example.org";
+  const scope = { controlRoomId: CONTROL_ROOM, frameUserIds: [FRAME] };
+
+  const invite = (roomId: string, inviterId: string): RoomInvite => ({
+    roomId,
+    name: roomId,
+    avatarUrl: null,
+    inviterId,
+    inviterName: inviterId,
+  });
+
+  const joiner = (failing: readonly string[] = []) => {
+    const joined: string[] = [];
+    return {
+      joined,
+      client: {
+        joinRoomById: async (roomId: string) => {
+          if (failing.includes(roomId)) throw new Error("join failed");
+          joined.push(roomId);
+          return {} as never;
+        },
+      },
+    };
+  };
+
+  test("joins the direct room the frame invited to and asks for a frame refresh", async () => {
+    const { client, joined } = joiner();
+    let refreshed = 0;
+    const others = await joinFrameInvites(
+      client,
+      [invite("!frame-dm:example.org", FRAME), invite("!group:example.org", "@rui:example.org")],
+      scope,
+      () => {
+        refreshed += 1;
+      },
+    );
+    expect(joined).toEqual(["!frame-dm:example.org"]);
+    expect(refreshed).toBe(1);
+    expect(others.map((pending) => pending.roomId)).toEqual(["!group:example.org"]);
+  });
+
+  test("no refresh when nothing from the frame was joined", async () => {
+    const { client } = joiner(["!frame-dm:example.org"]);
+    let refreshed = 0;
+    await joinFrameInvites(client, [invite("!frame-dm:example.org", FRAME)], scope, () => {
+      refreshed += 1;
+    });
+    await joinFrameInvites(client, [invite("!group:example.org", "@rui:example.org")], scope, () => {
+      refreshed += 1;
+    });
+    expect(refreshed).toBe(0);
   });
 });

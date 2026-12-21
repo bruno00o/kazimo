@@ -63,13 +63,18 @@ import { playConnected, playEnded, playMessage, startRinging, stopRinging } from
 import { controlRoomCreation, settingsChanged } from "./bootstrap";
 import { CallHost, type CallIntent, RTC_MEMBER_TYPES } from "./call";
 import {
+  adminContactContent,
+  adminContactSeed,
   adminPresent,
   type ContactStateEntry,
+  contactSnapshot,
   contactsToProvision,
   contactTints,
+  controlAdminsOf,
   desiredContacts,
   directRoomsByPeer,
   displayNameOf,
+  type RoomAuthority,
   type RoomView,
   removedContacts,
   repairedPowerLevels,
@@ -332,6 +337,44 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         .map((member) => member.userId);
     };
 
+    const controlAuthority = (): RoomAuthority | null => {
+      const room = controlRoomId ? matrix.getRoom(controlRoomId) : null;
+      if (!room) return null;
+      const create = room.currentState.getStateEvents(EventType.RoomCreate, "");
+      const levels = room.currentState.getStateEvents(EventType.RoomPowerLevels, "");
+      return {
+        creatorId: create?.getSender() ?? null,
+        createContent: create?.getContent(),
+        powerLevels: levels?.getContent(),
+      };
+    };
+
+    const controlAdminIds = (memberIds: readonly string[] = controlMemberIds()): string[] => {
+      const authority = controlAuthority();
+      return authority ? controlAdminsOf(authority, memberIds, config.userId) : [];
+    };
+
+    let adminContactSeeded = false;
+    const seedAdminContact = async (candidates: readonly string[]) => {
+      const roomId = controlRoomId;
+      if (adminContactSeeded || !roomId) return;
+      const adminId = adminContactSeed(contactStateEntries(), candidates);
+      if (!adminId) return;
+      adminContactSeeded = true;
+      const profile = await matrix.getProfileInfo(adminId).catch(() => null);
+      await matrix
+        .sendStateEvent(
+          roomId,
+          CONTACT_EVENT_TYPE as keyof StateEvents,
+          adminContactContent(profile?.displayname, adminId) as unknown as StateEvents[keyof StateEvents],
+          contactStateKeyOf(adminId),
+        )
+        .catch((error) => {
+          adminContactSeeded = false;
+          console.error(`admin contact write failed for ${adminId}`, error);
+        });
+    };
+
     const welcomeAdmin = async (bootstrap: FrameBootstrap) => {
       const existing = controlRoomId;
       const roomId = existing ?? (await createControlRoom(bootstrap));
@@ -340,10 +383,13 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         await matrix
           .invite(roomId, bootstrap.adminUserId)
           .catch((error) => console.warn("bootstrap admin invite skipped", error));
-        await matrix
-          .setPowerLevel(roomId, bootstrap.adminUserId, CONTROL_ADMIN_POWER_LEVEL)
-          .catch((error) => console.warn("bootstrap admin power level skipped", error));
+        if (controlAdminIds([bootstrap.adminUserId]).length === 0) {
+          await matrix
+            .setPowerLevel(roomId, bootstrap.adminUserId, CONTROL_ADMIN_POWER_LEVEL)
+            .catch((error) => console.warn("bootstrap admin power level skipped", error));
+        }
       }
+      await seedAdminContact([bootstrap.adminUserId]);
       callbacks.finishBootstrap();
       scheduleReconcile();
     };
@@ -516,7 +562,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     };
 
     const placeCall = async (roomId: string) => {
-      if (stopped || !callHost || !USER_DRIVEN_MODES.has(mode)) return;
+      if (stopped || !callHost || !USER_DRIVEN_MODES.has(mode) || roomId === controlRoomId) return;
       const room = matrix.getRoom(roomId);
       if (room?.getMyMembership() !== "join") return;
       const calleeId = room
@@ -532,6 +578,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     placeCallSink = (roomId) => void placeCall(roomId);
 
     sendMessageSink = (roomId, text) => {
+      if (roomId === controlRoomId) return;
       void matrix.sendTextMessage(roomId, text).catch((error) => console.error("send message failed", error));
     };
 
@@ -841,25 +888,9 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     let lastContacts = "";
     const reportContacts = () => {
       refreshNamedContacts();
-      const byUser = new Map<string, { contact: Contact; lastActive: number }>();
-      for (const room of joinedRooms()) {
-        const members = room.getJoinedMembers();
-        if (members.length !== 2) continue;
-        const other = members.find((member) => member.userId !== config.userId);
-        if (!other || hiddenContacts.has(other.userId)) continue;
-        const lastActive = room.getLastActiveTimestamp();
-        const known = byUser.get(other.userId);
-        if (known && known.lastActive >= lastActive) continue;
-        byUser.set(other.userId, {
-          contact: {
-            userId: other.userId,
-            displayName: nameOf(other.userId, other.name),
-            roomId: room.roomId,
-          },
-          lastActive,
-        });
-      }
-      const snapshot = [...byUser.values()].map((entry) => entry.contact);
+      const snapshot: Contact[] = contactSnapshot(faceRoomViews(), config.userId, hiddenContacts, (entry) =>
+        nameOf(entry.userId, matrix.getRoom(entry.roomId)?.getMember(entry.userId)?.name ?? entry.userId),
+      );
       const encoded = JSON.stringify(snapshot);
       if (encoded === lastContacts) return;
       lastContacts = encoded;
@@ -987,6 +1018,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
           reconcileRequested = false;
           refreshNamedContacts();
           await repairControlPowerLevels();
+          await seedAdminContact(controlAdminIds());
           await writeMissingTints();
           const existing = directRoomsByPeer(roomViews(), config.userId);
           for (const [userId, roomId] of provisionedRooms) {
@@ -1059,6 +1091,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       }
       if (mode === "incoming-call" || mode === "in-call") return;
       const roomId = event.getRoomId();
+      if (roomId === controlRoomId) return;
       const room = roomId ? matrix.getRoom(roomId) : null;
       if (room?.getMyMembership() !== "join") return;
       void ring(room, sender);
@@ -1102,6 +1135,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
 
     const ongoingCall = () => {
       for (const room of joinedRooms()) {
+        if (room.roomId === controlRoomId) continue;
         for (const type of RTC_MEMBER_TYPES) {
           for (const event of room.currentState.getStateEvents(type)) {
             const sender = event.getSender();

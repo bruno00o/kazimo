@@ -6,9 +6,13 @@ import {
   SETTINGS_EVENT_TYPE,
 } from "@kazimo/shared";
 import {
+  adminContactContent,
+  adminContactSeed,
   adminPresent,
+  contactSnapshot,
   contactsToProvision,
   contactTints,
+  controlAdminsOf,
   desiredContacts,
   directRoomsByPeer,
   displayNameOf,
@@ -228,5 +232,125 @@ describe("contact tints", () => {
     expect(tintWrites(entries)).toEqual([
       { stateKey: contactStateKeyOf(MARIA), content: { name: "Maria", tint: "petroleo" } },
     ]);
+  });
+});
+
+describe("contactSnapshot", () => {
+  const room = (roomId: string, isControl: boolean, memberIds: string[], lastActive: number) => ({
+    roomId,
+    isControl,
+    memberIds,
+    lastActive,
+  });
+
+  test("the control room is never a contact room, even with two members", () => {
+    const contacts = contactSnapshot(
+      [room("!control", true, [FRAME, MARIA], 90), room("!maria", false, [FRAME, MARIA], 10)],
+      FRAME,
+      new Set(),
+      (entry) => `name of ${entry.userId}`,
+    );
+    expect(contacts).toEqual([{ userId: MARIA, displayName: `name of ${MARIA}`, roomId: "!maria" }]);
+  });
+
+  test("an admin known only through the control room is not a contact yet", () => {
+    expect(
+      contactSnapshot([room("!control", true, [FRAME, MARIA], 90)], FRAME, new Set(), () => "x"),
+    ).toEqual([]);
+  });
+
+  test("hidden people and group rooms are left out", () => {
+    const contacts = contactSnapshot(
+      [room("!maria", false, [FRAME, MARIA], 10), room("!group", false, [FRAME, MARIA, JOAO], 20)],
+      FRAME,
+      new Set([MARIA]),
+      () => "x",
+    );
+    expect(contacts).toEqual([]);
+  });
+});
+
+describe("controlAdminsOf", () => {
+  test("additional creators of a v12 room are admins without any power level entry", () => {
+    const admins = controlAdminsOf(
+      {
+        creatorId: FRAME,
+        createContent: { room_version: "12", additional_creators: [MARIA] },
+        powerLevels: {},
+      },
+      [FRAME, MARIA],
+      FRAME,
+    );
+    expect(admins).toEqual([MARIA]);
+  });
+
+  test("power level 100 makes an admin, a lower level does not", () => {
+    const admins = controlAdminsOf(
+      { creatorId: FRAME, createContent: {}, powerLevels: { users: { [MARIA]: 100, [JOAO]: 50 } } },
+      [FRAME, MARIA, JOAO],
+      FRAME,
+    );
+    expect(admins).toEqual([MARIA]);
+  });
+
+  test("the frame itself and people outside the room are never admins", () => {
+    const admins = controlAdminsOf(
+      {
+        creatorId: FRAME,
+        createContent: { additional_creators: [JOAO] },
+        powerLevels: { users: { [FRAME]: 100 } },
+      },
+      [FRAME],
+      FRAME,
+    );
+    expect(admins).toEqual([]);
+  });
+
+  test("malformed create and power level contents yield no admin", () => {
+    expect(
+      controlAdminsOf(
+        { creatorId: null, createContent: { additional_creators: "broken" }, powerLevels: { users: [] } },
+        [FRAME, MARIA],
+        FRAME,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("adminContactSeed", () => {
+  test("a control room without any contact event seeds its only admin", () => {
+    expect(adminContactSeed([], [MARIA])).toBe(MARIA);
+  });
+
+  test("an admin who removed themselves is not added back", () => {
+    expect(adminContactSeed([{ stateKey: contactStateKeyOf(MARIA), content: {} }], [MARIA])).toBeNull();
+  });
+
+  test("a configured contact list is left alone", () => {
+    expect(
+      adminContactSeed([{ stateKey: contactStateKeyOf(JOAO), content: { name: "João" } }], [MARIA]),
+    ).toBeNull();
+  });
+
+  test("no admin or several admins seed nobody", () => {
+    expect(adminContactSeed([], [])).toBeNull();
+    expect(adminContactSeed([], [MARIA, JOAO])).toBeNull();
+  });
+});
+
+describe("adminContactContent", () => {
+  test("uses the profile display name, trimmed", () => {
+    expect(adminContactContent("  Maria Silva ", MARIA)).toEqual({ name: "Maria Silva" });
+  });
+
+  test("falls back to the localpart without a usable display name", () => {
+    expect(adminContactContent(undefined, MARIA)).toEqual({ name: "maria" });
+    expect(adminContactContent("   ", MARIA)).toEqual({ name: "maria" });
+    expect(adminContactContent(42, MARIA)).toEqual({ name: "maria" });
+  });
+
+  test("the written content is a valid contact for its state key", () => {
+    const content = adminContactContent("Maria", MARIA);
+    expect(desiredContacts([{ stateKey: contactStateKeyOf(MARIA), content }]).get(MARIA)?.name).toBe("Maria");
   });
 });
