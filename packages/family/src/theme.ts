@@ -1,124 +1,22 @@
+import { useSyncExternalStore } from "react";
 import {
+  AccessibilityInfo,
   type ColorSchemeName,
   StyleSheet,
   type TextStyle,
   useColorScheme,
   useWindowDimensions,
 } from "react-native";
+import { type Palette, palettes } from "./palette";
 
-export type Palette = {
-  ground: string;
-  surface: string;
-  fill: string;
-  separator: string;
-  ink: string;
-  inkSoft: string;
-  inkFaint: string;
-  accent: string;
-  onAccent: string;
-  primary: string;
-  onPrimary: string;
-  danger: string;
-  frameDisc: string;
-  onFrameDisc: string;
-  onPerson: string;
-  bubbleMine: string;
-  onBubbleMine: string;
-  bubbleTheirs: string;
-  inputBorder: string;
-  dashed: string;
-  typingDots: readonly [string, string, string];
-};
+export { brand, callColor, type Palette, palettes, pendingOpacity, previewBanner } from "./palette";
 
-export type Theme = { dark: boolean; color: Palette };
+export type Theme = { dark: boolean; increasedContrast: boolean; color: Palette };
 
-const MARINE = "#16213b";
-const NOITE = "#0a0f1c";
-const CREAM = "#f2efe9";
-const VOICE = "#8fb4ff";
-const DANGER_ON_DARK = "#f28b82";
-
-export const brand = { marine: MARINE, noite: NOITE, cream: CREAM, voice: VOICE } as const;
-
-export const lightTheme: Theme = {
-  dark: false,
-  color: {
-    ground: CREAM,
-    surface: "#fbfaf7",
-    fill: "#ebe6dc",
-    separator: "#e4ded3",
-    ink: MARINE,
-    inkSoft: "#4f596b",
-    inkFaint: "#8a8f9a",
-    accent: "#2c58a8",
-    onAccent: "#ffffff",
-    primary: MARINE,
-    onPrimary: CREAM,
-    danger: "#b3261e",
-    frameDisc: MARINE,
-    onFrameDisc: CREAM,
-    onPerson: MARINE,
-    bubbleMine: MARINE,
-    onBubbleMine: CREAM,
-    bubbleTheirs: "#fbfaf7",
-    inputBorder: "#ddd6ca",
-    dashed: "#b8b1a3",
-    typingDots: ["#8a91a0", "#a9aeb9", "#c4c8d0"],
-  },
-};
-
-const darkTheme: Theme = {
-  dark: true,
-  color: {
-    ground: NOITE,
-    surface: MARINE,
-    fill: "#24314f",
-    separator: "#24314f",
-    ink: CREAM,
-    inkSoft: "#a9b8cb",
-    inkFaint: "#6f7d93",
-    accent: VOICE,
-    onAccent: NOITE,
-    primary: CREAM,
-    onPrimary: MARINE,
-    danger: DANGER_ON_DARK,
-    frameDisc: CREAM,
-    onFrameDisc: MARINE,
-    onPerson: MARINE,
-    bubbleMine: "#2c58a8",
-    onBubbleMine: CREAM,
-    bubbleTheirs: MARINE,
-    inputBorder: "#2b3a5e",
-    dashed: "#4a5878",
-    typingDots: ["#a9b8cb", "#7d8ca3", "#56647c"],
-  },
-};
-
-export const callColor = {
-  ground: NOITE,
-  tile: "#1c2742",
-  self: "#2b3a5e",
-  disc: MARINE,
-  discEdge: "#26365c",
-  ink: CREAM,
-  inkSoft: "#a9b8cb",
-  inkMuted: "#c9d3e0",
-  ring: VOICE,
-  control: "rgba(242, 239, 233, 0.18)",
-  controlOn: CREAM,
-  onControlOn: NOITE,
-  secondary: "#1f2c4a",
-  primary: CREAM,
-  onPrimary: MARINE,
-  end: "#eb3b3b",
-  danger: DANGER_ON_DARK,
-  onEnd: "#ffffff",
-  pill: "rgba(10, 15, 28, 0.55)",
-  chip: "rgba(10, 15, 28, 0.65)",
-  scrim: "rgba(10, 15, 28, 0.75)",
-  speaking: VOICE,
-  selfEdge: "rgba(242, 239, 233, 0.35)",
-} as const;
+export const lightTheme: Theme = { dark: false, increasedContrast: false, color: palettes.light };
+const darkTheme: Theme = { dark: true, increasedContrast: false, color: palettes.dark };
+const lightContrastTheme: Theme = { dark: false, increasedContrast: true, color: palettes.lightContrast };
+const darkContrastTheme: Theme = { dark: true, increasedContrast: true, color: palettes.darkContrast };
 
 export const space = {
   hair: 2,
@@ -188,10 +86,40 @@ export const maxScale: Partial<Record<TextVariant, number>> = {
 
 const LARGE_TEXT_SCALE = 1.6;
 
-const themeOf = (scheme: ColorSchemeName | null | undefined): Theme =>
-  scheme === "dark" ? darkTheme : lightTheme;
+export const themeOf = (scheme: ColorSchemeName | null | undefined, increasedContrast: boolean): Theme => {
+  if (scheme === "dark") return increasedContrast ? darkContrastTheme : darkTheme;
+  return increasedContrast ? lightContrastTheme : lightTheme;
+};
 
-export const useTheme = (): Theme => themeOf(useColorScheme());
+let increasedContrast = false;
+const contrastListeners = new Set<() => void>();
+
+const setIncreasedContrast = (enabled: boolean) => {
+  if (enabled === increasedContrast) return;
+  increasedContrast = enabled;
+  for (const listener of contrastListeners) listener();
+};
+
+if (process.env.EXPO_OS === "ios") {
+  void AccessibilityInfo.isDarkerSystemColorsEnabled()
+    .then(setIncreasedContrast)
+    .catch(() => {});
+  AccessibilityInfo.addEventListener("darkerSystemColorsChanged", setIncreasedContrast);
+}
+
+const subscribeContrast = (listener: () => void) => {
+  contrastListeners.add(listener);
+  return () => {
+    contrastListeners.delete(listener);
+  };
+};
+
+const increasedContrastNow = () => increasedContrast;
+
+export const useIncreasedContrast = (): boolean =>
+  useSyncExternalStore(subscribeContrast, increasedContrastNow, increasedContrastNow);
+
+export const useTheme = (): Theme => themeOf(useColorScheme(), useIncreasedContrast());
 
 export const useLargeText = (): boolean => useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
 

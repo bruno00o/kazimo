@@ -1,5 +1,6 @@
 import { KeyboardAvoidingView, ScrollView, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { haptic } from "../haptics";
 import { Icon } from "../Icon";
 import { appStrings } from "../i18n";
 import { makeStyles, radius, space, useTheme } from "../theme";
@@ -47,7 +48,7 @@ export function ShowKeyView({
         </View>
         <View style={styles.keyCard} accessible accessibilityLabel={rows.join(" ")}>
           {rows.map((row) => (
-            <AppText key={row} variant="title3" style={[styles.keyRow, monoText]}>
+            <AppText key={row} variant="title3" style={[styles.keyRow, monoText]} selectable>
               {row}
             </AppText>
           ))}
@@ -57,7 +58,10 @@ export function ShowKeyView({
             variant="tertiary"
             icon={copied ? "copied" : "copy"}
             label={copied ? t.keyCopied : t.keyCopy}
-            onPress={onCopy}
+            onPress={() => {
+              haptic.success();
+              onCopy();
+            }}
             style={styles.half}
           />
           <Button variant="tertiary" icon="share" label={t.keySave} onPress={onSave} style={styles.half} />

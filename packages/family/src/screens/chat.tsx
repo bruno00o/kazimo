@@ -1,21 +1,26 @@
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { Image } from "expo-image";
+import { Stack } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
 import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ContextMenu, hasNativeContextMenu, type MenuAction } from "../ContextMenu";
 import { dayMarkerOf, fill } from "../format";
+import { haptic } from "../haptics";
+import { plainTitle } from "../header";
 import { Icon } from "../Icon";
 import { appStrings } from "../i18n";
 import { CHAT_THUMBNAIL_EDGE, fitWithin, type MediaRef } from "../media";
 import { useMediaUri } from "../media-context";
-import { callColor, makeStyles, radius, size, space, useTheme } from "../theme";
+import { callColor, makeStyles, pendingOpacity, radius, space, type, useTheme } from "../theme";
 import type { ChatItem } from "../timeline";
-import { AppText, Avatar, type AvatarLook, BarButton } from "../ui";
+import { AppText, Avatar, type AvatarLook } from "../ui";
 
 const t = appStrings();
 
-const HEADER_AVATAR = 36;
+const HEADER_AVATAR = 32;
+const TITLE_MAX_SCALE = 1.3;
 const MAX_BUBBLE_WIDTH = 270;
 const MAX_PHOTO_WIDTH = 228;
 const MAX_PHOTO_HEIGHT = 300;
@@ -29,7 +34,6 @@ const SEND_ICON = 18;
 const VIEWER_CLOSE = 36;
 const VIEWER_CLOSE_ICON = 18;
 const TYPING_DOT = 8;
-const PENDING_OPACITY = 0.55;
 const FULL_SIZE = null;
 const RETRY_ACTION = "retry";
 const DISCARD_ACTION = "discard";
@@ -94,7 +98,6 @@ export function ChatView({
   now: number;
   mediaOf: (mxc: string) => MediaRef;
   handlers: {
-    onBack: () => void;
     onCall: (video: boolean) => void;
     onDraft: (text: string) => void;
     onSend: () => void;
@@ -107,6 +110,7 @@ export function ChatView({
   const styles = useStyles();
   const { color } = useTheme();
   const insets = useSafeAreaInsets();
+  const headerHeight = useHeaderHeight();
   const list = useRef<FlashListRef<ChatItem> | null>(null);
   const [viewed, setViewed] = useState<ViewedPhoto | null>(null);
   const typingLabel = typingLabelOf(typing);
@@ -128,26 +132,31 @@ export function ChatView({
   );
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior="padding">
-      <View style={[styles.header, { paddingTop: insets.top }]}>
-        <BarButton icon="back" label={t.back} onPress={handlers.onBack} />
-        <View style={styles.headerIdentity} accessible accessibilityRole="header">
-          <Avatar name={header.name} look={header.look} size={HEADER_AVATAR} mxc={header.avatarUrl} />
-          <View style={styles.headerText}>
-            <AppText variant="headline" numberOfLines={1} maxFontSizeMultiplier={1.4}>
-              {header.name}
-            </AppText>
-            {subtitle !== null && (
-              <AppText variant="footnote" tone="soft" numberOfLines={1} maxFontSizeMultiplier={1.4}>
-                {subtitle}
-              </AppText>
-            )}
-          </View>
-        </View>
-        <BarButton icon="phone" label={t.audioCall} onPress={() => handlers.onCall(false)} />
-        <BarButton icon="video" label={t.videoCall} onPress={() => handlers.onCall(true)} />
-      </View>
-
+    <KeyboardAvoidingView style={styles.screen} behavior="padding" keyboardVerticalOffset={headerHeight}>
+      <Stack.Screen
+        options={{
+          ...plainTitle(header.name),
+          headerTitle: () => <ChatTitle header={header} subtitle={subtitle} />,
+        }}
+      />
+      <Stack.Toolbar placement="right" tintColor={color.ink}>
+        <Stack.Toolbar.Button
+          icon="phone.fill"
+          accessibilityLabel={t.audioCall}
+          onPress={() => {
+            haptic.press();
+            handlers.onCall(false);
+          }}
+        />
+        <Stack.Toolbar.Button
+          icon="video.fill"
+          accessibilityLabel={t.videoCall}
+          onPress={() => {
+            haptic.press();
+            handlers.onCall(true);
+          }}
+        />
+      </Stack.Toolbar>
       {items === null ? (
         <View style={styles.loading}>
           <ActivityIndicator color={color.inkSoft} accessibilityLabel={t.loadingMessages} />
@@ -214,7 +223,10 @@ export function ChatView({
             accessibilityRole="button"
             accessibilityLabel={t.send}
             style={styles.send}
-            onPress={handlers.onSend}
+            onPress={() => {
+              haptic.tap();
+              handlers.onSend();
+            }}
           >
             <Icon name="send" color={color.onAccent} size={SEND_ICON} />
           </Pressable>
@@ -223,6 +235,25 @@ export function ChatView({
 
       <PhotoViewer photo={viewed} onClose={() => setViewed(null)} />
     </KeyboardAvoidingView>
+  );
+}
+
+function ChatTitle({ header, subtitle }: { header: ChatHeader; subtitle: string | null }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.headerIdentity} accessible accessibilityRole="header">
+      <Avatar name={header.name} look={header.look} size={HEADER_AVATAR} mxc={header.avatarUrl} />
+      <View style={styles.headerText}>
+        <AppText variant="headline" numberOfLines={1} maxFontSizeMultiplier={TITLE_MAX_SCALE}>
+          {header.name}
+        </AppText>
+        {subtitle !== null && (
+          <AppText variant="footnote" tone="soft" numberOfLines={1} maxFontSizeMultiplier={TITLE_MAX_SCALE}>
+            {subtitle}
+          </AppText>
+        )}
+      </View>
+    </View>
   );
 }
 
@@ -279,7 +310,7 @@ function MessageRow({
             style={styles.failed}
           >
             <View style={styles.failedLine}>
-              <View style={{ opacity: PENDING_OPACITY }}>{content}</View>
+              <View style={{ opacity: pendingOpacity }}>{content}</View>
               <Icon name="failed" color={color.danger} size={FAILED_ICON} />
             </View>
             <AppText variant="footnote" tone="danger" style={styles.failedText}>
@@ -293,7 +324,7 @@ function MessageRow({
 
   return (
     <View style={[styles.row, mine && styles.rowMine, !grouped && styles.rowSpaced]}>
-      <View style={item.delivery === "pending" && mine ? { opacity: PENDING_OPACITY } : undefined}>
+      <View style={item.delivery === "pending" && mine ? { opacity: pendingOpacity } : undefined}>
         {content}
       </View>
       {showStatus && item.delivery !== "pending" && (
@@ -444,24 +475,13 @@ const useStyles = makeStyles(({ color }) => ({
     flex: 1,
     backgroundColor: color.ground,
   },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.xs,
-    paddingHorizontal: space.md,
-    paddingBottom: space.xs,
-    borderBottomWidth: 0.5,
-    borderBottomColor: color.separator,
-  },
   headerIdentity: {
-    flex: 1,
-    minHeight: size.bar,
     flexDirection: "row",
     alignItems: "center",
-    gap: space.gap,
+    gap: space.md,
   },
   headerText: {
-    flex: 1,
+    flexShrink: 1,
   },
   loading: {
     flex: 1,
@@ -554,7 +574,7 @@ const useStyles = makeStyles(({ color }) => ({
     textAlign: "right",
   },
   uploading: {
-    opacity: PENDING_OPACITY,
+    opacity: pendingOpacity,
   },
   uploadingSpinner: {
     position: "absolute",
@@ -616,7 +636,7 @@ const useStyles = makeStyles(({ color }) => ({
     borderColor: color.inputBorder,
     backgroundColor: color.surface,
     color: color.ink,
-    fontSize: 17,
+    fontSize: type.body.fontSize,
   },
   send: {
     width: COMPOSER_BUTTON,

@@ -1,9 +1,10 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { haptic } from "../haptics";
 import { Icon } from "../Icon";
 import { appStrings } from "../i18n";
-import { callColor, makeStyles, mono, radius, size, space, useTheme } from "../theme";
+import { callColor, makeStyles, mono, radius, size, space, type, useTheme } from "../theme";
 import {
   AppText,
   Avatar,
@@ -25,6 +26,9 @@ const CORNER_RADIUS = 16;
 const DONE_AVATAR = 96;
 const KEYBOARD_ICON = 20;
 const SCAN_MAX_SCALE = 1.6;
+const CODE_SIZE = 26;
+const CODE_LINE = 32;
+const CODE_MAX_SCALE = 1.5;
 
 export function PairScanView({
   camera,
@@ -162,6 +166,7 @@ export function PairCodeView({
             editable={!checking}
             returnKeyType="done"
             onSubmitEditing={onPair}
+            maxFontSizeMultiplier={CODE_MAX_SCALE}
             style={styles.codeInput}
           />
           <ErrorNote text={failed ? t.pairFailed : null} />
@@ -187,6 +192,9 @@ export function PairCodeView({
 export function PairDoneView({ frameName, onDone }: { frameName: string; onDone: () => void }) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  useEffect(() => {
+    haptic.success();
+  }, []);
   return (
     <View style={[styles.sheet, { paddingTop: insets.top, paddingBottom: insets.bottom + space.md }]}>
       <ScrollView contentContainerStyle={styles.done}>
@@ -225,7 +233,7 @@ const useStyles = makeStyles(({ color }) => ({
     flex: 1,
   },
   scanTitle: {
-    fontSize: 17,
+    fontSize: type.body.fontSize,
     fontWeight: "600",
     color: callColor.ink,
   },
@@ -279,14 +287,14 @@ const useStyles = makeStyles(({ color }) => ({
     gap: space.md,
   },
   scanLead: {
-    fontSize: 20,
+    fontSize: type.title3.fontSize,
     lineHeight: 26,
     fontWeight: "600",
     textAlign: "center",
     color: callColor.ink,
   },
   scanHint: {
-    fontSize: 15,
+    fontSize: type.subheadline.fontSize,
     lineHeight: 21,
     textAlign: "center",
     color: callColor.inkSoft,
@@ -310,7 +318,7 @@ const useStyles = makeStyles(({ color }) => ({
     backgroundColor: callColor.secondary,
   },
   scanButtonText: {
-    fontSize: 17,
+    fontSize: type.body.fontSize,
     fontWeight: "600",
     color: callColor.ink,
   },
@@ -321,7 +329,7 @@ const useStyles = makeStyles(({ color }) => ({
     alignSelf: "flex-start",
   },
   scanCancelText: {
-    fontSize: 17,
+    fontSize: type.body.fontSize,
     color: callColor.ink,
   },
   pressed: {
@@ -346,7 +354,8 @@ const useStyles = makeStyles(({ color }) => ({
   codeInput: {
     minHeight: 60,
     fontFamily: mono,
-    fontSize: 26,
+    fontSize: CODE_SIZE,
+    lineHeight: CODE_LINE,
     textAlign: "center",
     letterSpacing: 2,
   },

@@ -1,5 +1,6 @@
-import type { PersonTint } from "@kazimo/shared";
+import { type PersonTint, tonesOf } from "@kazimo/shared";
 import { FlashList } from "@shopify/flash-list";
+import { Stack } from "expo-router";
 import { useCallback, useRef } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -7,16 +8,17 @@ import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeabl
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ContextMenu, hasNativeContextMenu, type MenuAction } from "../ContextMenu";
 import { fill, listTimeOf } from "../format";
+import { haptic } from "../haptics";
+import { largeTitle } from "../header";
 import { Icon } from "../Icon";
 import { appStrings } from "../i18n";
 import type { RoomInvite } from "../rooms";
 import type { Conversation } from "../session";
 import { brand, makeStyles, radius, size, space, useLargeText, useTheme } from "../theme";
-import { AppText, Avatar, type AvatarLook, BarButton, Button } from "../ui";
+import { AppText, Avatar, type AvatarLook, Button } from "../ui";
 
 const t = appStrings();
 
-const ACCOUNT_AVATAR = 32;
 const FRAME_AVATAR = 60;
 const FRAME_AVATAR_LARGE = 72;
 const FRAME_BADGE = 24;
@@ -32,7 +34,6 @@ const ACTION_WIDTH = 76;
 const ACTION_ICON = 22;
 const SWIPE_FRICTION = 2;
 const WAITING_DISC = 52;
-const ACTION_INK = "#ffffff";
 const LEAVE_ACTION = "leave";
 const MUTE_ACTION = "mute";
 
@@ -51,7 +52,7 @@ export type FrameCardModel = {
 };
 
 export type ConversationsHandlers = {
-  onAccount: () => void;
+  onSignOut: () => void;
   onFrame: () => void;
   onNew: () => void;
   onOpen: (roomId: string) => void;
@@ -101,14 +102,11 @@ export function ConversationsView({
   handlers: ConversationsHandlers;
 }) {
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
+  const { color, dark } = useTheme();
   const waiting = !loading && frame === null && conversations.length === 0 && invites.length === 0;
 
   const header = (
     <View style={styles.headerStack}>
-      <AppText variant="largeTitle" accessibilityRole="header" style={styles.title}>
-        {t.familyTitle}
-      </AppText>
       {offline && <OfflineBanner onRetry={handlers.onRetry} />}
       {invites.map((invite) => (
         <InviteCard
@@ -133,34 +131,26 @@ export function ConversationsView({
   );
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top }]}>
-      <View style={styles.topBar}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t.myAccount}
-          onPress={handlers.onAccount}
-          style={styles.account}
-        >
-          <Avatar name={me.name} look={{ kind: "person", tint: me.tint }} size={ACCOUNT_AVATAR} />
-        </Pressable>
-        <View style={styles.topActions}>
-          {frameButton && <BarButton icon="frame" label={t.theFrame} onPress={handlers.onFrame} />}
-          {!waiting && <BarButton icon="compose" label={t.newConversation} onPress={handlers.onNew} />}
-        </View>
-      </View>
+    <>
       {waiting ? (
-        <ScrollView style={styles.waitingScroll} contentContainerStyle={styles.waitingScreen}>
-          <AppText variant="largeTitle" accessibilityRole="header" style={styles.title}>
-            {t.familyTitle}
-          </AppText>
-          {offline && <OfflineBanner onRetry={handlers.onRetry} />}
-          <WaitingState canPair={canPair} onPair={handlers.onPair} />
-        </ScrollView>
+        <View style={styles.screen}>
+          <ScrollView
+            style={styles.screen}
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={styles.waitingScreen}
+          >
+            {offline && <OfflineBanner onRetry={handlers.onRetry} />}
+            <WaitingState />
+          </ScrollView>
+          {canPair && <PairPrompt onPair={handlers.onPair} />}
+        </View>
       ) : (
         <FlashList
+          style={styles.screen}
+          contentInsetAdjustmentBehavior="automatic"
           data={conversations}
           keyExtractor={(conversation) => conversation.id}
-          contentContainerStyle={{ ...styles.list, paddingBottom: insets.bottom + space.section }}
+          contentContainerStyle={{ ...styles.list, paddingBottom: space.section }}
           ListHeaderComponent={header}
           renderItem={({ item, index }) => (
             <ConversationRow
@@ -173,7 +163,38 @@ export function ConversationsView({
           )}
         />
       )}
-    </View>
+      <Stack.Screen options={largeTitle(t.familyTitle)} />
+      <Stack.Toolbar placement="left" tintColor={color.ink}>
+        <Stack.Toolbar.Menu
+          icon="person.crop.circle.fill"
+          tintColor={dark ? tonesOf(me.tint).light : tonesOf(me.tint).deep}
+          accessibilityLabel={t.myAccount}
+          title={me.name}
+        >
+          <Stack.Toolbar.MenuAction
+            icon="rectangle.portrait.and.arrow.right"
+            destructive
+            onPress={handlers.onSignOut}
+          >
+            {t.signOut}
+          </Stack.Toolbar.MenuAction>
+        </Stack.Toolbar.Menu>
+      </Stack.Toolbar>
+      <Stack.Toolbar placement="right" tintColor={color.ink}>
+        <Stack.Toolbar.Button
+          icon="photo.artframe"
+          accessibilityLabel={t.theFrame}
+          hidden={!frameButton}
+          onPress={handlers.onFrame}
+        />
+        <Stack.Toolbar.Button
+          icon="square.and.pencil"
+          accessibilityLabel={t.newConversation}
+          hidden={waiting}
+          onPress={handlers.onNew}
+        />
+      </Stack.Toolbar>
+    </>
   );
 }
 
@@ -280,7 +301,15 @@ function FrameCard({
           onPress={onPhoto}
           style={!large && styles.frameAction}
         />
-        <Button icon="video" label={t.call} onPress={onCall} style={!large && styles.frameAction} />
+        <Button
+          icon="video"
+          label={t.call}
+          onPress={() => {
+            haptic.press();
+            onCall();
+          }}
+          style={!large && styles.frameAction}
+        />
       </View>
     </View>
   );
@@ -333,7 +362,7 @@ function ConversationRow({
           accessibilityLabel={t.leaveConversation}
           onPress={() => run(LEAVE_ACTION)}
         >
-          <Icon name="leave" color={ACTION_INK} size={ACTION_ICON} />
+          <Icon name="leave" color={color.onDanger} size={ACTION_ICON} />
         </Pressable>
         <Pressable
           style={[styles.swipeAction, { backgroundColor: color.inkSoft }]}
@@ -341,7 +370,7 @@ function ConversationRow({
           accessibilityLabel={conversation.muted ? t.unmute : t.mute}
           onPress={() => run(MUTE_ACTION)}
         >
-          <Icon name={conversation.muted ? "unmuted" : "muted"} color={ACTION_INK} size={ACTION_ICON} />
+          <Icon name={conversation.muted ? "unmuted" : "muted"} color={color.ground} size={ACTION_ICON} />
         </Pressable>
       </>
     ),
@@ -452,32 +481,35 @@ function InviteCard({
   );
 }
 
-function WaitingState({ canPair, onPair }: { canPair: boolean; onPair: () => void }) {
+function WaitingState() {
   const styles = useStyles();
   const { color } = useTheme();
   return (
-    <View style={styles.waiting}>
-      <View style={styles.waitingBody}>
-        <View style={styles.waitingFrame} importantForAccessibility="no-hide-descendants">
-          <View style={styles.waitingDisc}>
-            <Icon name="frame" color={color.inkSoft} size={WAITING_ICON} />
-          </View>
+    <View style={styles.waitingBody}>
+      <View style={styles.waitingFrame} importantForAccessibility="no-hide-descendants">
+        <View style={styles.waitingDisc}>
+          <Icon name="frame" color={color.inkSoft} size={WAITING_ICON} />
         </View>
-        <AppText variant="title2" style={styles.centered} accessibilityRole="header">
-          {t.waitingTitle}
-        </AppText>
-        <AppText tone="soft" style={styles.centered}>
-          {t.waitingBody}
-        </AppText>
       </View>
-      {canPair && (
-        <View style={styles.waitingPair}>
-          <AppText variant="subheadline" tone="soft" style={styles.centered}>
-            {t.waitingPairLead}
-          </AppText>
-          <Button variant="link" label={t.pairAFrame} onPress={onPair} />
-        </View>
-      )}
+      <AppText variant="title2" style={styles.centered} accessibilityRole="header">
+        {t.waitingTitle}
+      </AppText>
+      <AppText tone="soft" style={styles.centered}>
+        {t.waitingBody}
+      </AppText>
+    </View>
+  );
+}
+
+function PairPrompt({ onPair }: { onPair: () => void }) {
+  const styles = useStyles();
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[styles.waitingPair, { paddingBottom: insets.bottom + space.md }]}>
+      <AppText variant="subheadline" tone="soft" style={styles.centered}>
+        {t.waitingPairLead}
+      </AppText>
+      <Button variant="link" label={t.pairAFrame} onPress={onPair} />
     </View>
   );
 }
@@ -487,32 +519,11 @@ const useStyles = makeStyles(({ color }) => ({
     flex: 1,
     backgroundColor: color.ground,
   },
-  topBar: {
-    minHeight: size.touch,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: space.gap,
-  },
-  account: {
-    width: size.touch,
-    height: size.touch,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  topActions: {
-    flexDirection: "row",
-    gap: space.xs,
-  },
   list: {
     paddingHorizontal: space.edge,
   },
   headerStack: {
     gap: space.md,
-  },
-  title: {
-    marginTop: space.md,
-    marginBottom: space.sm,
   },
   listGap: {
     height: space.sm,
@@ -676,21 +687,13 @@ const useStyles = makeStyles(({ color }) => ({
     flexWrap: "wrap",
     gap: space.gap,
   },
-  waitingScroll: {
-    flex: 1,
-  },
   waitingScreen: {
-    flexGrow: 1,
+    paddingTop: space.empty,
+    paddingBottom: space.section,
     paddingHorizontal: space.edge,
   },
-  waiting: {
-    flexGrow: 1,
-    gap: space.section,
-  },
   waitingBody: {
-    flexGrow: 1,
     alignItems: "center",
-    justifyContent: "center",
     gap: space.edge,
     paddingHorizontal: space.edge,
   },
@@ -716,7 +719,8 @@ const useStyles = makeStyles(({ color }) => ({
   waitingPair: {
     alignItems: "center",
     gap: space.hair,
-    paddingBottom: space.section,
+    paddingTop: space.md,
+    paddingHorizontal: space.edge,
   },
   centered: {
     textAlign: "center",

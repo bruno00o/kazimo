@@ -242,7 +242,6 @@ export default function FrameAdminScreen() {
       failure={failure}
       sheet={sheetModel}
       handlers={{
-        onBack: () => router.back(),
         onToggleEdit: () => setEditing((current) => !current),
         onAddContact: () => openSheet("contact"),
         onAddAdmin: () => openSheet("admin"),

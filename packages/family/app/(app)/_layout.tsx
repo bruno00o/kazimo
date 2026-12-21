@@ -3,10 +3,10 @@ import { Stack } from "expo-router";
 import type { ReactNode } from "react";
 import { frameAccess, profileName } from "../../src/frame";
 import { FrameProvider } from "../../src/frame-context";
+import { modalPresentation, sheetPresentation, useHeaderOptions } from "../../src/header";
 import { photoUri } from "../../src/media";
 import { MediaProvider } from "../../src/media-context";
 import { SessionProvider, useSession } from "../../src/session-context";
-import { useTheme } from "../../src/theme";
 
 const frameNameOf = async (client: ClientLike): Promise<string | null> => {
   const access = await frameAccess(client);
@@ -25,19 +25,22 @@ function SessionScope({ children }: { children: ReactNode }) {
   );
 }
 
+const HEADERLESS = { headerShown: false } as const;
+
 export default function AppLayout() {
-  const { color } = useTheme();
+  const headerOptions = useHeaderOptions();
   return (
     <SessionProvider frameName={frameNameOf}>
       <SessionScope>
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.ground } }}>
+        <Stack screenOptions={headerOptions}>
           <Stack.Screen name="index" />
-          <Stack.Screen name="new" options={{ presentation: "modal" }} />
-          <Stack.Screen name="pair" options={{ presentation: "modal" }} />
+          <Stack.Screen name="new" options={sheetPresentation} />
+          <Stack.Screen name="pair" options={modalPresentation} />
           <Stack.Screen name="frame" />
+          <Stack.Screen name="chat/[roomId]" />
           <Stack.Screen
             name="call/[roomId]"
-            options={{ presentation: "fullScreenModal", animation: "fade" }}
+            options={{ ...HEADERLESS, presentation: "fullScreenModal", animation: "fade" }}
           />
         </Stack>
       </SessionScope>

@@ -2,14 +2,12 @@ import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { fill } from "../format";
 import { appStrings } from "../i18n";
-import { brand, lightTheme, makeStyles, radius, space } from "../theme";
+import { makeStyles, previewBanner, radius, space } from "../theme";
 import { AppText, Button, initialOf } from "../ui";
 
 const t = appStrings();
 
 const PREVIEW_AVATAR = 38;
-const PREVIEW_GLASS = "rgba(242, 239, 233, 0.94)";
-const PREVIEW_GLASS_SOFT = "rgba(242, 239, 233, 0.8)";
 
 export function NotificationsPrimerView({
   frameName,
@@ -27,12 +25,12 @@ export function NotificationsPrimerView({
     <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom + space.md }]}>
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.preview} importantForAccessibility="no-hide-descendants">
-          <PreviewBanner sender={sender} body={t.primerCallBanner} when={t.now} glass={PREVIEW_GLASS} />
+          <PreviewBanner sender={sender} body={t.primerCallBanner} when={t.now} glass={previewBanner.glass} />
           <PreviewBanner
             sender={sender}
             body={t.primerMessageBanner}
             when={t.primerMessageWhen}
-            glass={PREVIEW_GLASS_SOFT}
+            glass={previewBanner.glassSoft}
           />
         </View>
         <View style={styles.text}>
@@ -107,7 +105,7 @@ const useStyles = makeStyles(({ color }) => ({
     paddingHorizontal: space.edge,
     borderRadius: 28,
     borderCurve: "continuous",
-    backgroundColor: brand.marine,
+    backgroundColor: previewBanner.stage,
   },
   banner: {
     flexDirection: "row",
@@ -124,10 +122,10 @@ const useStyles = makeStyles(({ color }) => ({
     borderRadius: PREVIEW_AVATAR / 2,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: brand.marine,
+    backgroundColor: previewBanner.disc,
   },
   bannerInitial: {
-    color: brand.cream,
+    color: previewBanner.onDisc,
   },
   bannerText: {
     flex: 1,
@@ -142,13 +140,13 @@ const useStyles = makeStyles(({ color }) => ({
   bannerSender: {
     flexShrink: 1,
     fontWeight: "600",
-    color: brand.marine,
+    color: previewBanner.ink,
   },
   bannerWhen: {
-    color: lightTheme.color.inkSoft,
+    color: previewBanner.inkSoft,
   },
   bannerBody: {
-    color: brand.marine,
+    color: previewBanner.ink,
   },
   text: {
     gap: space.gap,

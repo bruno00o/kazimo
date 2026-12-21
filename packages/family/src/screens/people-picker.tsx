@@ -1,8 +1,9 @@
 import type { PersonTint } from "@kazimo/shared";
 import { TextInput, View } from "react-native";
+import { haptic } from "../haptics";
 import { Icon } from "../Icon";
 import { appStrings } from "../i18n";
-import { makeStyles, radius, size, space, useTheme } from "../theme";
+import { makeStyles, radius, size, space, type, useTheme } from "../theme";
 import { AppText, Avatar, Group, GroupRow, Hint, SectionHeader } from "../ui";
 
 const t = appStrings();
@@ -67,7 +68,10 @@ export function PeoplePicker({
               key={person.userId}
               last={index === people.length - 1}
               height={size.control}
-              onPress={() => onToggle(person.userId)}
+              onPress={() => {
+                haptic.select();
+                onToggle(person.userId);
+              }}
               accessibilityLabel={person.name}
               leading={
                 <Avatar
@@ -114,7 +118,7 @@ const useStyles = makeStyles(({ color }) => ({
   searchInput: {
     flex: 1,
     paddingVertical: space.md,
-    fontSize: 17,
+    fontSize: type.body.fontSize,
     color: color.ink,
   },
   empty: {

@@ -1,10 +1,12 @@
 import type { PersonTint } from "@kazimo/shared";
+import { Stack } from "expo-router";
 import { Modal, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { fill } from "../format";
+import { largeTitle } from "../header";
 import { Icon } from "../Icon";
 import { appStrings } from "../i18n";
-import { makeStyles, radius, size, space, useLargeText, useTheme } from "../theme";
+import { makeStyles, radius, space, useLargeText, useTheme } from "../theme";
 import {
   AppText,
   Avatar,
@@ -65,7 +67,6 @@ export function FrameView({
   failure: string | null;
   sheet: AddSheet | null;
   handlers: {
-    onBack: () => void;
     onToggleEdit: () => void;
     onAddContact: () => void;
     onAddAdmin: () => void;
@@ -79,19 +80,16 @@ export function FrameView({
   };
 }) {
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
+  const { color } = useTheme();
   const large = useLargeText();
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top }]}>
-      <View style={styles.bar}>
-        <TextAction label={t.familyTitle} icon="back" onPress={handlers.onBack} />
-        <TextAction label={editing ? t.done : t.edit} strong={editing} onPress={handlers.onToggleEdit} />
-      </View>
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + space.section }]}>
-        <AppText variant="largeTitle" accessibilityRole="header" style={styles.title}>
-          {t.theFrame}
-        </AppText>
+    <>
+      <ScrollView
+        style={styles.screen}
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={styles.content}
+      >
         <View style={[styles.frameCard, large && styles.frameCardLarge]}>
           <Avatar name={frameName} look={{ kind: "frame" }} size={FRAME_AVATAR} />
           <View style={styles.frameText}>
@@ -141,6 +139,12 @@ export function FrameView({
         <Hint text={t.adminsHint} />
         <ErrorNote text={failure} />
       </ScrollView>
+      <Stack.Screen options={largeTitle(t.theFrame)} />
+      <Stack.Toolbar placement="right" tintColor={color.ink}>
+        <Stack.Toolbar.Button variant={editing ? "done" : "plain"} onPress={handlers.onToggleEdit}>
+          {editing ? t.done : t.edit}
+        </Stack.Toolbar.Button>
+      </Stack.Toolbar>
 
       <Modal
         visible={sheet !== null}
@@ -160,7 +164,7 @@ export function FrameView({
           />
         )}
       </Modal>
-    </View>
+    </>
   );
 }
 
@@ -283,19 +287,10 @@ const useStyles = makeStyles(({ color }) => ({
     flex: 1,
     backgroundColor: color.ground,
   },
-  bar: {
-    minHeight: size.touch,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: space.md,
-  },
   content: {
     gap: space.md,
     paddingHorizontal: space.edge,
-  },
-  title: {
-    marginBottom: space.xs,
+    paddingBottom: space.section,
   },
   frameCard: {
     flexDirection: "row",

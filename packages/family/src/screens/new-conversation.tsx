@@ -1,9 +1,11 @@
+import { Stack } from "expo-router";
 import { ScrollView } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { fill } from "../format";
+import { haptic } from "../haptics";
+import { plainTitle } from "../header";
 import { appStrings } from "../i18n";
-import { makeStyles, space } from "../theme";
-import { ErrorNote, SheetAvoider, SheetHeader, TextAction, TextField } from "../ui";
+import { makeStyles, space, useTheme } from "../theme";
+import { ErrorNote, SheetAvoider, TextField } from "../ui";
 import { PeoplePicker, type PickablePerson } from "./people-picker";
 
 const t = appStrings();
@@ -36,24 +38,16 @@ export function NewConversationView({
   onCreate: () => void;
 }) {
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
+  const { color } = useTheme();
   const selected = people.filter((person) => person.selected).length;
   const group = isGroupSelection(selected);
   return (
-    <SheetAvoider style={[styles.sheet, { paddingBottom: insets.bottom }]}>
-      <SheetHeader
-        title={group ? t.newGroup : t.newConversation}
-        leading={<TextAction label={t.cancel} onPress={onCancel} />}
-        trailing={
-          <TextAction
-            label={group ? t.create : t.start}
-            strong
-            disabled={selected === 0 || pending}
-            onPress={onCreate}
-          />
-        }
-      />
-      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+    <SheetAvoider style={styles.sheet}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
+      >
         {group && (
           <TextField
             label={t.groupName}
@@ -74,6 +68,22 @@ export function NewConversationView({
           onToggle={onToggle}
         />
       </ScrollView>
+      <Stack.Screen options={plainTitle(group ? t.newGroup : t.newConversation)} />
+      <Stack.Toolbar placement="left" tintColor={color.ink}>
+        <Stack.Toolbar.Button onPress={onCancel}>{t.cancel}</Stack.Toolbar.Button>
+      </Stack.Toolbar>
+      <Stack.Toolbar placement="right" tintColor={color.ink}>
+        <Stack.Toolbar.Button
+          variant="done"
+          disabled={selected === 0 || pending}
+          onPress={() => {
+            haptic.tap();
+            onCreate();
+          }}
+        >
+          {group ? t.create : t.start}
+        </Stack.Toolbar.Button>
+      </Stack.Toolbar>
     </SheetAvoider>
   );
 }
@@ -81,12 +91,11 @@ export function NewConversationView({
 const useStyles = makeStyles(({ color }) => ({
   sheet: {
     flex: 1,
-    paddingTop: space.md,
-    paddingHorizontal: space.edge,
     backgroundColor: color.ground,
   },
   body: {
     gap: space.lg,
+    paddingHorizontal: space.edge,
     paddingTop: space.md,
     paddingBottom: space.section,
   },

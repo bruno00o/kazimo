@@ -3,7 +3,6 @@ import { Image } from "expo-image";
 import { type ReactNode, useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  type ColorValue,
   Keyboard,
   type KeyboardEvent,
   Pressable,
@@ -15,6 +14,7 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
+import { haptic } from "./haptics";
 import { Icon, type IconName } from "./Icon";
 import { useMediaUri } from "./media-context";
 import {
@@ -39,7 +39,6 @@ const PRESSED_OPACITY = 0.7;
 const DISABLED_OPACITY = 0.45;
 const BUTTON_ICON_SIZE = 20;
 const NOTE_ICON_SIZE = 18;
-const BAR_ICON_SIZE = 24;
 
 type Tone = "ink" | "soft" | "faint" | "accent" | "danger" | "onPrimary" | "onAccent";
 
@@ -63,6 +62,7 @@ export function AppText({
   const { color } = useTheme();
   return (
     <Text
+      dynamicTypeRamp={variant}
       maxFontSizeMultiplier={maxScale[variant]}
       style={[type[variant], { color: toneColor(color, tone) }, style]}
       {...props}
@@ -127,32 +127,6 @@ export function Button({
       >
         {label}
       </AppText>
-    </Pressable>
-  );
-}
-
-export function BarButton({
-  icon,
-  label,
-  onPress,
-  color,
-}: {
-  icon: IconName;
-  label: string;
-  onPress: () => void;
-  color?: ColorValue;
-}) {
-  const styles = useStyles();
-  const theme = useTheme();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      hitSlop={space.xs}
-      style={({ pressed }) => [styles.barButton, pressed && { opacity: PRESSED_OPACITY }]}
-    >
-      <Icon name={icon} color={color ?? theme.color.accent} size={BAR_ICON_SIZE} />
     </Pressable>
   );
 }
@@ -255,6 +229,9 @@ export function TextField({
 export function ErrorNote({ text }: { text: string | null }) {
   const styles = useStyles();
   const { color } = useTheme();
+  useEffect(() => {
+    if (text !== null) haptic.error();
+  }, [text]);
   if (text === null) return null;
   return (
     <View style={styles.note} accessibilityRole="alert">
@@ -324,7 +301,7 @@ export function GroupRow({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, pressed && { opacity: PRESSED_OPACITY }]}
+      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
     >
       {content}
     </Pressable>
@@ -461,12 +438,6 @@ const useStyles = makeStyles(({ color }) => ({
   tertiaryLabel: {
     fontSize: type.callout.fontSize,
   },
-  barButton: {
-    width: size.touch,
-    height: size.touch,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   textAction: {
     minHeight: size.touch,
     flexDirection: "row",
@@ -548,6 +519,9 @@ const useStyles = makeStyles(({ color }) => ({
     alignItems: "center",
     gap: space.lg,
     paddingLeft: space.edge,
+  },
+  rowPressed: {
+    backgroundColor: color.fill,
   },
   rowBody: {
     flex: 1,

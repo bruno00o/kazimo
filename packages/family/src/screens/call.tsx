@@ -4,9 +4,10 @@ import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-na
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GRID_GAP, gridFor } from "../callLayout";
 import { elapsedOf, fill } from "../format";
+import { haptic } from "../haptics";
 import { Icon, type IconName } from "../Icon";
 import { appStrings } from "../i18n";
-import { callColor, makeStyles, radius, size, space } from "../theme";
+import { callColor, makeStyles, radius, size, space, type } from "../theme";
 import { initialOf } from "../ui";
 
 const t = appStrings();
@@ -390,7 +391,10 @@ function Control({
       accessibilityLabel={label}
       accessibilityState={{ selected: on }}
       style={({ pressed }) => [styles.control, on && styles.controlOn, pressed && styles.pressed]}
-      onPress={onPress}
+      onPress={() => {
+        haptic.select();
+        onPress();
+      }}
     >
       <Icon name={icon} color={on ? callColor.onControlOn : callColor.ink} size={CONTROL_ICON} />
     </Pressable>
@@ -423,7 +427,10 @@ function LabeledControl({
           on && styles.controlOn,
           pressed && styles.pressed,
         ]}
-        onPress={onPress}
+        onPress={() => {
+          haptic.select();
+          onPress();
+        }}
       >
         <Icon name={icon} color={on ? callColor.onControlOn : callColor.ink} size={CONTROL_ICON} />
       </Pressable>
@@ -441,7 +448,10 @@ function HangUp({ label, onPress }: { label: string; onPress: () => void }) {
       accessibilityRole="button"
       accessibilityLabel={label}
       style={({ pressed }) => [styles.hangUp, pressed && styles.pressed]}
-      onPress={onPress}
+      onPress={() => {
+        haptic.press();
+        onPress();
+      }}
     >
       <Icon name="hangUp" color={callColor.onEnd} size={HANG_UP_ICON} />
     </Pressable>
@@ -502,7 +512,7 @@ const useStyles = makeStyles(() => ({
     gap: space.sm,
   },
   secureText: {
-    fontSize: 13,
+    fontSize: type.footnote.fontSize,
     color: callColor.inkSoft,
   },
   ring: {
@@ -547,18 +557,18 @@ const useStyles = makeStyles(() => ({
     gap: space.sm,
   },
   ringingName: {
-    fontSize: 34,
+    fontSize: type.largeTitle.fontSize,
     lineHeight: 41,
     fontWeight: "700",
     textAlign: "center",
     color: callColor.ink,
   },
   ringingStatus: {
-    fontSize: 17,
+    fontSize: type.body.fontSize,
     color: callColor.inkSoft,
   },
   ringingTimer: {
-    fontSize: 15,
+    fontSize: type.subheadline.fontSize,
     color: callColor.inkSoft,
     fontVariant: ["tabular-nums"],
   },
@@ -621,7 +631,7 @@ const useStyles = makeStyles(() => ({
     backgroundColor: callColor.controlOn,
   },
   controlLabel: {
-    fontSize: 12,
+    fontSize: type.caption1.fontSize,
     color: callColor.inkSoft,
   },
   hangUp: {
@@ -655,12 +665,12 @@ const useStyles = makeStyles(() => ({
     backgroundColor: callColor.disc,
   },
   pillName: {
-    fontSize: 15,
+    fontSize: type.subheadline.fontSize,
     fontWeight: "600",
     color: callColor.ink,
   },
   pillSoft: {
-    fontSize: 15,
+    fontSize: type.subheadline.fontSize,
     color: callColor.inkSoft,
   },
   tabular: {
@@ -725,7 +735,7 @@ const useStyles = makeStyles(() => ({
   },
   chipText: {
     flexShrink: 1,
-    fontSize: 13,
+    fontSize: type.footnote.fontSize,
     fontWeight: "600",
     color: callColor.ink,
   },
@@ -767,7 +777,7 @@ const useStyles = makeStyles(() => ({
   },
   noAnswerTitle: {
     marginTop: space.md,
-    fontSize: 28,
+    fontSize: type.title1.fontSize,
     lineHeight: 32,
     fontWeight: "700",
     textAlign: "center",
@@ -775,14 +785,14 @@ const useStyles = makeStyles(() => ({
   },
   noAnswerText: {
     maxWidth: 320,
-    fontSize: 17,
+    fontSize: type.body.fontSize,
     lineHeight: 24,
     textAlign: "center",
     color: callColor.inkMuted,
   },
   noAnswerNote: {
     maxWidth: 320,
-    fontSize: 15,
+    fontSize: type.subheadline.fontSize,
     lineHeight: 21,
     textAlign: "center",
     color: callColor.inkSoft,
@@ -804,7 +814,7 @@ const useStyles = makeStyles(() => ({
     backgroundColor: callColor.primary,
   },
   callButtonText: {
-    fontSize: 17,
+    fontSize: type.body.fontSize,
     fontWeight: "600",
     textAlign: "center",
     color: callColor.ink,

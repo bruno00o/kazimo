@@ -185,7 +185,6 @@ export default function ChatScreen() {
 
   const handlers = useMemo(
     () => ({
-      onBack: () => router.back(),
       onCall: (video: boolean) => {
         if (!roomId) return;
         router.push({

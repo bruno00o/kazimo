@@ -1,11 +1,11 @@
 import { Image } from "expo-image";
-import { useRouter } from "expo-router";
+import { Stack, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import type { ReactNode } from "react";
 import { LogBox, ScrollView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { fill } from "../format";
 import { StaticFrameProvider } from "../frame-context";
+import { largeTitle } from "../header";
 import { appStrings } from "../i18n";
 import { MediaProvider } from "../media-context";
 import {
@@ -58,7 +58,7 @@ const ignore = () => {};
 const noMedia = async () => null;
 
 const conversationHandlers: ConversationsHandlers = {
-  onAccount: ignore,
+  onSignOut: ignore,
   onFrame: ignore,
   onNew: ignore,
   onOpen: ignore,
@@ -74,7 +74,6 @@ const conversationHandlers: ConversationsHandlers = {
 };
 
 const chatHandlers = {
-  onBack: ignore,
   onCall: ignore,
   onDraft: ignore,
   onSend: ignore,
@@ -119,7 +118,16 @@ const pickable = (selected: readonly string[]) =>
     selected: selected.includes(person.userId),
   }));
 
-type Entry = { id: string; title: string; dark?: boolean; sheet?: boolean; render: () => ReactNode };
+type Presentation = "push" | "sheet" | "modal";
+
+type Entry = {
+  id: string;
+  title: string;
+  dark?: boolean;
+  header?: boolean;
+  presentation?: Presentation;
+  render: () => ReactNode;
+};
 
 const ENTRIES: Entry[] = [
   { id: "launch", title: "Launch", dark: true, render: () => <LaunchView /> },
@@ -198,6 +206,7 @@ const ENTRIES: Entry[] = [
   },
   {
     id: "conversations",
+    header: true,
     title: "Conversations",
     render: () => (
       <ConversationsView
@@ -217,6 +226,7 @@ const ENTRIES: Entry[] = [
   },
   {
     id: "offline",
+    header: true,
     title: "Offline",
     render: () => (
       <ConversationsView
@@ -236,6 +246,7 @@ const ENTRIES: Entry[] = [
   },
   {
     id: "waiting",
+    header: true,
     title: "First launch, waiting",
     render: () => (
       <ConversationsView
@@ -255,6 +266,7 @@ const ENTRIES: Entry[] = [
   },
   {
     id: "chat-frame",
+    header: true,
     title: "Conversation with the frame",
     render: () => (
       <ChatView
@@ -273,6 +285,7 @@ const ENTRIES: Entry[] = [
   },
   {
     id: "chat-failed",
+    header: true,
     title: "Conversation, failed send",
     render: () => (
       <ChatView
@@ -292,7 +305,8 @@ const ENTRIES: Entry[] = [
   {
     id: "new-group",
     title: "New group",
-    sheet: true,
+    header: true,
+    presentation: "sheet",
     render: () => (
       <NewConversationView
         query=""
@@ -397,6 +411,7 @@ const ENTRIES: Entry[] = [
   },
   {
     id: "pair-scan",
+    presentation: "modal",
     title: "Pairing, scan the QR code",
     dark: true,
     render: () => (
@@ -412,6 +427,7 @@ const ENTRIES: Entry[] = [
   },
   {
     id: "pair-code",
+    presentation: "modal",
     title: "Pairing, enter the code",
     render: () => (
       <PairCodeView
@@ -429,6 +445,7 @@ const ENTRIES: Entry[] = [
   },
   {
     id: "pair-checking",
+    presentation: "modal",
     title: "Pairing, checking",
     render: () => (
       <PairCodeView
@@ -451,6 +468,7 @@ const ENTRIES: Entry[] = [
   },
   {
     id: "frame",
+    header: true,
     title: "The frame",
     render: () => (
       <FrameView
@@ -462,7 +480,6 @@ const ENTRIES: Entry[] = [
         failure={null}
         sheet={null}
         handlers={{
-          onBack: ignore,
           onToggleEdit: ignore,
           onAddContact: ignore,
           onAddAdmin: ignore,
@@ -489,43 +506,54 @@ function Scope({ withFrame, children }: { withFrame: boolean; children: ReactNod
 
 LogBox.ignoreAllLogs(true);
 
-const SHEET_GAP = 10;
-const SHEET_RADIUS = 12;
+const ROUTES: Record<
+  Presentation,
+  "/dev/gallery/[screen]" | "/dev/gallery/sheet/[screen]" | "/dev/gallery/modal/[screen]"
+> = {
+  push: "/dev/gallery/[screen]",
+  sheet: "/dev/gallery/sheet/[screen]",
+  modal: "/dev/gallery/modal/[screen]",
+};
+
+const HEADERLESS = { headerShown: false } as const;
 
 export function GalleryIndex() {
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   return (
-    <ScrollView
-      style={styles.index}
-      contentContainerStyle={[styles.indexContent, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
-      nativeID={GALLERY_MARKER}
-      testID={GALLERY_MARKER}
-    >
-      <AppText variant="largeTitle">Gallery</AppText>
-      <Group>
-        {ENTRIES.map((entry, index) => (
-          <GroupRow
-            key={entry.id}
-            last={index === ENTRIES.length - 1}
-            accessibilityLabel={entry.id}
-            onPress={() => router.push({ pathname: "/dev/gallery/[screen]", params: { screen: entry.id } })}
-          >
-            <AppText>{entry.title}</AppText>
-            <AppText variant="footnote" tone="soft">
-              {entry.id}
-            </AppText>
-          </GroupRow>
-        ))}
-      </Group>
-    </ScrollView>
+    <>
+      <ScrollView
+        style={styles.index}
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={styles.indexContent}
+        nativeID={GALLERY_MARKER}
+        testID={GALLERY_MARKER}
+      >
+        <Group>
+          {ENTRIES.map((entry, index) => (
+            <GroupRow
+              key={entry.id}
+              last={index === ENTRIES.length - 1}
+              accessibilityLabel={entry.id}
+              onPress={() =>
+                router.push({ pathname: ROUTES[entry.presentation ?? "push"], params: { screen: entry.id } })
+              }
+            >
+              <AppText>{entry.title}</AppText>
+              <AppText variant="footnote" tone="soft">
+                {entry.id}
+              </AppText>
+            </GroupRow>
+          ))}
+        </Group>
+      </ScrollView>
+      <Stack.Screen options={largeTitle("Gallery")} />
+    </>
   );
 }
 
 export function GalleryScreen({ id }: { id: string }) {
   const styles = useStyles();
-  const insets = useSafeAreaInsets();
   const entry = ENTRIES.find((candidate) => candidate.id === id);
   if (!entry) {
     return (
@@ -536,14 +564,9 @@ export function GalleryScreen({ id }: { id: string }) {
   }
   return (
     <Scope withFrame={entry.id !== "waiting"}>
+      {!entry.header && <Stack.Screen options={HEADERLESS} />}
       <View style={[styles.screen, entry.dark && styles.dark]} testID={`gallery-${entry.id}`}>
-        {entry.sheet ? (
-          <View style={[styles.backdrop, { paddingTop: insets.top + SHEET_GAP }]}>
-            <View style={styles.sheet}>{entry.render()}</View>
-          </View>
-        ) : (
-          entry.render()
-        )}
+        {entry.render()}
       </View>
       <StatusBar style={entry.dark ? "light" : "auto"} />
     </Scope>
@@ -558,6 +581,7 @@ const useStyles = makeStyles(({ color }) => ({
   indexContent: {
     gap: space.lg,
     paddingHorizontal: space.edge,
+    paddingBottom: space.section,
   },
   screen: {
     flex: 1,
@@ -565,17 +589,6 @@ const useStyles = makeStyles(({ color }) => ({
   },
   dark: {
     backgroundColor: callColor.ground,
-  },
-  backdrop: {
-    flex: 1,
-    backgroundColor: color.inkFaint,
-  },
-  sheet: {
-    flex: 1,
-    overflow: "hidden",
-    borderTopLeftRadius: SHEET_RADIUS,
-    borderTopRightRadius: SHEET_RADIUS,
-    backgroundColor: color.ground,
   },
   missing: {
     flex: 1,

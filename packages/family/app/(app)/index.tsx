@@ -1,10 +1,10 @@
-import * as Haptics from "expo-haptics";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert } from "react-native";
 import { type MenuAction, openActionsAlert } from "../../src/ContextMenu";
 import { frameScopeOf } from "../../src/frame";
 import { useFrame } from "../../src/frame-context";
+import { haptic } from "../../src/haptics";
 import { appStrings } from "../../src/i18n";
 import { acceptInvite, declineInvite, localpartOf, pendingInvites, type RoomInvite } from "../../src/rooms";
 import {
@@ -211,7 +211,7 @@ export default function Home() {
   );
 
   const handlers = {
-    onAccount: confirmSignOut,
+    onSignOut: confirmSignOut,
     onFrame: () => router.push("/frame"),
     onNew: () => router.push("/new"),
     onOpen: openRoom,
@@ -233,7 +233,7 @@ export default function Home() {
     actionsFor,
     onAction: runAction,
     onFallbackActions: (conversation: ConversationModel) => {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      haptic.press();
       openActionsAlert(conversation.name, actionsFor(conversation), t.cancel, (key) =>
         runAction(key, conversation),
       );
