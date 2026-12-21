@@ -11,7 +11,7 @@ import { Tool, Toolkit } from "effect/unstable/ai";
 import { KioskBridge } from "./bridge";
 import { type AgentConfig, daemonConfig } from "./config";
 import { FrameLanguageService } from "./language";
-import { makeOutbox, type Outbox } from "./outbox";
+import { makeOutbox, type Outbox, preparedReport, repeatedReport, sentReport } from "./outbox";
 import { prunedRingDevices, type RingDeviceBook, ringContact } from "./ring";
 import { mentionsPlace } from "./utterance";
 
@@ -656,11 +656,14 @@ export const AgentToolkitLayer = AgentToolkit.toLayer(
           const message = text.trim();
           if (!message) return { report: EMPTY_MESSAGE };
           const name = match.contact.displayName;
-          const agreed = outbox.prepare({ roomId: match.contact.roomId, to: name, text: message });
+          const draft = { roomId: match.contact.roomId, to: name, text: message };
+          const preparation = outbox.prepare(draft);
+          if (preparation === "repeated") return { report: repeatedReport(draft) };
           return {
-            report: agreed
-              ? `The person already agreed to this message for ${name} when you read it back: call SendMessage now.`
-              : `Not sent yet. Now ask the person, in one short question, whether to send ${name} this message, repeating it word for word: "${message}". It is sent only if their next answer is yes.`,
+            report:
+              preparation === "agreed"
+                ? `The person already agreed to this message for ${name} when you read it back: call SendMessage now.`
+                : preparedReport(draft),
           };
         }),
       SendMessage: () =>
@@ -670,7 +673,8 @@ export const AgentToolkitLayer = AgentToolkit.toLayer(
           if (!bridge.send({ type: "send-message", roomId: draft.roomId, text: draft.text })) {
             return { report: SCREEN_OFFLINE };
           }
-          return { report: `The message to ${draft.to} was sent: "${draft.text}".`, done: true };
+          outbox.delivered(draft);
+          return { report: sentReport(draft), done: true };
         }),
       ReadMessagesFrom: ({ name }) =>
         Effect.promise(async () => {

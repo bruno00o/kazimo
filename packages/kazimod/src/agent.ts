@@ -1,13 +1,21 @@
 import { OpenAiClient, OpenAiLanguageModel } from "@effect/ai-openai-compat";
-import { Context, Effect, Layer, Redacted } from "effect";
-import { type AiError, Chat, LanguageModel, type Prompt } from "effect/unstable/ai";
+import { Context, Effect, Layer, Redacted, Ref } from "effect";
+import { type AiError, Chat, LanguageModel, Prompt } from "effect/unstable/ai";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/unstable/http";
 import { type ComposerNode, decodeComposerReply } from "./a2ui";
 import { withoutEmoji } from "./ai";
 import { KioskBridge } from "./bridge";
 import { daemonConfig } from "./config";
 import { FrameLanguageService } from "./language";
-import { asksToSend, makeOutbox, type Outbox, readBackLine } from "./outbox";
+import {
+  asksToSend,
+  makeOutbox,
+  type Outbox,
+  type Recipient,
+  readBackLine,
+  settle,
+  truthfulSpeech,
+} from "./outbox";
 import { europeanPortugueseRule } from "./pt-pt";
 import {
   AgentToolkit,
@@ -68,7 +76,24 @@ const TOOLS_UNTIL_AGREED = TOOL_NAMES.filter((name) => name !== "SendMessage");
 export const toolChoiceFor = (outbox: Outbox, searchFirst: boolean) => {
   if (outbox.approved()) return { mode: "required" as const, oneOf: ["SendMessage" as const] };
   if (searchFirst) return { mode: "required" as const, oneOf: ["Search" as const] };
-  return { mode: "auto" as const, oneOf: TOOLS_UNTIL_AGREED };
+  return { mode: "auto" as const, oneOf: outbox.held() ? TOOL_NAMES : TOOLS_UNTIL_AGREED };
+};
+
+const INCOMING_TOOLS = /^(?:ReadMessagesFrom|UnreadMessages):/;
+
+export const awaitsAnswer = (outbox: Outbox) => outbox.awaiting() !== null || outbox.composing() !== null;
+
+const exchanged = (question: string, speech: string): Prompt.RawInput => [
+  { role: "user", content: [{ type: "text", text: question }] },
+  { role: "assistant", content: [{ type: "text", text: speech }] },
+];
+
+const withLastReply = (history: Prompt.Prompt, speech: string): Prompt.Prompt => {
+  const last = history.content.at(-1);
+  if (last?.role !== "assistant") return history;
+  return Prompt.concat(Prompt.fromMessages(history.content.slice(0, -1)), [
+    { role: "assistant", content: [{ type: "text", text: speech }] },
+  ]);
 };
 
 const contactsLine = (names: readonly string[]) =>
@@ -123,6 +148,7 @@ export const systemPrompt = (
   contactsLine(contacts) +
   `To send a message: as soon as you have the recipient and the message, even both in one sentence, call PrepareMessage, then repeat the message once and ask whether to send it; ` +
   `at the first yes call SendMessage. One confirmation exactly: never a second one, and never re-ask for something already said. ` +
+  `Never say a message was sent unless SendMessage reported it sent in this very turn. ` +
   `The message is always the person's own words: if they have not said what to write, ask what the message should be, and never invent or embellish its content. ` +
   `If a tool reports a name matches nobody, say so instead of guessing. ` +
   `When the person signals they are finished, saying stop, enough, that is all, no thank you or goodbye, call EndChat to close the conversation. ` +
@@ -196,6 +222,7 @@ export class Agent extends Context.Service<
   {
     ask(question: string): Effect.Effect<AgentReply, AiError.AiError>;
     conversationAlive(): Effect.Effect<boolean>;
+    awaitingAnswer(): Effect.Effect<boolean>;
     endConversation(): Effect.Effect<void>;
     compose(
       question: string,
@@ -219,12 +246,39 @@ export class Agent extends Context.Service<
         if (!conversation) return null;
         const expired =
           Date.now() - conversation.lastUsed >= config.chatTtlMs ||
-          conversation.exchanges >= MAX_CONVERSATION_EXCHANGES;
+          (conversation.exchanges >= MAX_CONVERSATION_EXCHANGES && !awaitsAnswer(conversation.outbox));
         return expired ? null : conversation;
+      };
+
+      const recipients = (): Recipient[] =>
+        bridge.contacts().map((contact) => ({ roomId: contact.roomId, to: contact.displayName }));
+
+      const deliver = (draft: { roomId: string; text: string }) =>
+        bridge.send({ type: "send-message", roomId: draft.roomId, text: draft.text });
+
+      const closeTurn = (kept: Conversation, speech: string) => {
+        kept.outbox.spoke(speech, recipients());
+        kept.lastUsed = Date.now();
+        kept.exchanges += 1;
       };
 
       const ask = Effect.fn("Agent.ask")(function* (question: string) {
         const lang = language.current();
+        const live = liveConversation();
+        const heardFirst = live ? live.outbox.hear(question) : null;
+        const settled = live && heardFirst ? settle(live.outbox, heardFirst, lang, deliver) : null;
+        if (live && settled) {
+          live.heard.push(question);
+          yield* Ref.update(live.session.history, Prompt.concat(exchanged(question, settled.speech)));
+          closeTurn(live, settled.speech);
+          if (settled.close) conversation = null;
+          return {
+            speech: withoutEmoji(settled.speech),
+            reports: [...settled.reports],
+            screenClaimed: false,
+            final: settled.final,
+          };
+        }
         const closing = isFarewell(question);
         const goodbye = closing ? farewellLine(lang) : null;
         if (goodbye) {
@@ -236,7 +290,7 @@ export class Agent extends Context.Service<
             final: true,
           };
         }
-        const kept = liveConversation() ?? {
+        const kept = live ?? {
           session: yield* Chat.fromPrompt([
             {
               role: "system",
@@ -255,7 +309,7 @@ export class Agent extends Context.Service<
         kept.heard.push(question);
         const heard = kept.heard.join("\n");
         const outbox = kept.outbox;
-        outbox.hear(question);
+        if (!heardFirst) outbox.hear(question);
         const reports: string[] = [];
         let prompt: Prompt.MessageEncoded[] = [{ role: "user", content: [{ type: "text", text: question }] }];
         let speech = "";
@@ -281,15 +335,29 @@ export class Agent extends Context.Service<
             break;
           }
         }
+        const spokenByModel = speech;
         const offered = outbox.prepared();
         if (offered && !asksToSend(speech, offered)) speech = readBackLine(lang, offered) ?? speech;
-        outbox.spoke(speech);
-        kept.lastUsed = Date.now();
-        kept.exchanges += 1;
+        speech = truthfulSpeech(speech, {
+          lang,
+          sent: outbox.sent(),
+          waiting: offered,
+          readIncoming: reports.some((report) => INCOMING_TOOLS.test(report)),
+        });
+        if (speech !== spokenByModel) {
+          yield* Ref.update(kept.session.history, (history) => withLastReply(history, speech));
+        }
+        closeTurn(kept, speech);
         if (ended || closing) conversation = null;
         if (closing) final = true;
         return { speech: withoutEmoji(speech), reports, screenClaimed, final };
       }, Effect.provide(model));
+
+      const awaitingAnswer = () =>
+        Effect.sync(() => {
+          const live = liveConversation();
+          return live !== null && awaitsAnswer(live.outbox);
+        });
 
       const conversationAlive = () => Effect.sync(() => liveConversation() !== null);
 
@@ -333,7 +401,7 @@ export class Agent extends Context.Service<
         return { tree: null, error: lastError };
       }, Effect.provide(model));
 
-      return Agent.of({ ask, conversationAlive, endConversation, compose });
+      return Agent.of({ ask, conversationAlive, awaitingAnswer, endConversation, compose });
     }),
   ).pipe(Layer.provide([AgentToolkitLayer, clientLayer]));
 }

@@ -5,7 +5,7 @@ import type { WakeModels } from "./wake";
 
 function harness(options: { alive?: boolean } = {}) {
   const calls: string[] = [];
-  const state = { alive: options.alive ?? true };
+  const state = { alive: options.alive ?? true, awaiting: false };
   const turn = createVoiceTurn({
     listener: () => ({
       setSuppressed: (value) => calls.push(`suppressed:${value}`),
@@ -14,6 +14,7 @@ function harness(options: { alive?: boolean } = {}) {
       cancelCapture: () => calls.push("cancel"),
     }),
     conversationAlive: () => state.alive,
+    awaitingAnswer: () => state.awaiting,
     endConversation: () => {
       state.alive = false;
       calls.push("end");
@@ -49,6 +50,35 @@ describe("follow-up after a voice", () => {
     }
     expect(count(calls, "followup")).toBe(3);
     turn.woke();
+    turn.voiceStarted();
+    turn.voiceEnded();
+    expect(count(calls, "followup")).toBe(4);
+  });
+
+  test("a read-back waiting for its yes keeps listening past the chain limit, then stops", () => {
+    const { turn, calls, state } = harness();
+    for (let i = 0; i < 3; i++) {
+      turn.voiceStarted();
+      turn.voiceEnded();
+    }
+    state.awaiting = true;
+    for (let i = 0; i < 4; i++) {
+      turn.voiceStarted();
+      turn.voiceEnded();
+    }
+    expect(count(calls, "followup")).toBe(5);
+  });
+
+  test("past the chain limit, nothing waiting means the wake word again", () => {
+    const { turn, calls, state } = harness();
+    for (let i = 0; i < 3; i++) {
+      turn.voiceStarted();
+      turn.voiceEnded();
+    }
+    state.awaiting = true;
+    turn.voiceStarted();
+    turn.voiceEnded();
+    state.awaiting = false;
     turn.voiceStarted();
     turn.voiceEnded();
     expect(count(calls, "followup")).toBe(4);
@@ -231,6 +261,7 @@ describe("with a real listener", () => {
     const turn = createVoiceTurn({
       listener: () => listener,
       conversationAlive: () => true,
+      awaitingAnswer: () => false,
       endConversation: () => {},
       log: () => {},
     });
@@ -262,6 +293,7 @@ describe("with a real listener", () => {
     const turn = createVoiceTurn({
       listener: () => listener,
       conversationAlive: () => true,
+      awaitingAnswer: () => false,
       endConversation: () => {},
       log: () => {},
     });

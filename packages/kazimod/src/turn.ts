@@ -2,10 +2,12 @@ import type { Listener } from "./listen";
 import { unheardReason } from "./utterance";
 
 const MAX_FOLLOWUP_CHAIN = 3;
+const ANSWER_GRACE_WINDOWS = 2;
 
 export interface VoiceTurnDeps {
   listener(): Pick<Listener, "setSuppressed" | "openFollowup" | "rearm" | "cancelCapture"> | null;
   conversationAlive(): boolean;
+  awaitingAnswer(): boolean;
   endConversation(): void;
   log(message: string): void;
 }
@@ -36,12 +38,14 @@ export function createVoiceTurn(deps: VoiceTurnDeps): VoiceTurn {
   const openFollowup = () => {
     const listener = deps.listener();
     if (!listener || call || !deps.conversationAlive()) return;
-    if (chain >= MAX_FOLLOWUP_CHAIN) {
-      deps.log(`follow-up chain limit reached (${MAX_FOLLOWUP_CHAIN}); wake word required`);
+    const awaiting = deps.awaitingAnswer();
+    const limit = MAX_FOLLOWUP_CHAIN + (awaiting ? ANSWER_GRACE_WINDOWS : 0);
+    if (chain >= limit) {
+      deps.log(`follow-up chain limit reached (${limit}); wake word required`);
       return;
     }
     chain += 1;
-    deps.log(`follow-up window open (${chain}/${MAX_FOLLOWUP_CHAIN})`);
+    deps.log(`follow-up window open (${chain}/${MAX_FOLLOWUP_CHAIN}${awaiting ? ", answer awaited" : ""})`);
     listener.openFollowup();
   };
 

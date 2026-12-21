@@ -386,26 +386,151 @@ const ACCEPTANCE_FILLERS = [
   "entonces",
 ];
 
-const MAX_ACCEPTANCE_WORDS = 8;
+const MESSAGE_OBJECTS = [
+  "it",
+  "this",
+  "that",
+  "now",
+  "right now",
+  "the message",
+  "this message",
+  "that message",
+  "message",
+  "to him",
+  "to her",
+  "ça",
+  "le",
+  "la",
+  "lui",
+  "le message",
+  "ce message",
+  "maintenant",
+  "tout de suite",
+  "a mensagem",
+  "essa mensagem",
+  "esta mensagem",
+  "mensagem",
+  "agora",
+  "já",
+  "lá",
+  "lo",
+  "el mensaje",
+  "ese mensaje",
+  "este mensaje",
+  "mensaje",
+  "ahora",
+  "ya",
+];
+
+const DECLINING_PHRASES = [
+  "no",
+  "nope",
+  "no thanks",
+  "not now",
+  "don't",
+  "do not",
+  "don't send it",
+  "do not send it",
+  "don't send",
+  "cancel",
+  "cancel it",
+  "stop",
+  "never mind",
+  "forget it",
+  "non",
+  "pas",
+  "surtout pas",
+  "pas maintenant",
+  "annule",
+  "annule-le",
+  "annuler",
+  "annulez",
+  "laisse tomber",
+  "laissez tomber",
+  "oublie",
+  "oublie ça",
+  "n'envoie pas",
+  "n'envoie rien",
+  "ne l'envoie pas",
+  "n'envoyez pas",
+  "ne l'envoyez pas",
+  "não",
+  "nao",
+  "não envies",
+  "não a envies",
+  "não mandes",
+  "não a mandes",
+  "não envie",
+  "não mande",
+  "agora não",
+  "cancela",
+  "esquece",
+  "esquece isso",
+  "deixa",
+  "deixa estar",
+  "deixa lá",
+  "no lo envíes",
+  "no lo mandes",
+  "no la envíes",
+  "no la mandes",
+  "olvídalo",
+  "déjalo",
+  "ahora no",
+];
+
+const MAX_CONFIRMATION_WORDS = 8;
 
 const ACCEPTING = phraseWords(ACCEPTING_PHRASES);
-const ACCEPTANCE_FILLER = phraseWords(ACCEPTANCE_FILLERS);
+const DECLINING = phraseWords(DECLINING_PHRASES);
+const CONFIRMATION_FILLER = phraseWords([...ACCEPTANCE_FILLERS, ...MESSAGE_OBJECTS]);
 
-export const isAcceptance = (utterance: string) => {
-  if (utterance.trim().endsWith("?")) return false;
+export type ConfirmationAnswer = "yes" | "no" | "unclear";
+
+export interface Confirmation {
+  readonly answer: ConfirmationAnswer;
+  readonly closing: boolean;
+}
+
+const UNCLEAR: Confirmation = { answer: "unclear", closing: false };
+
+export const confirmationAnswer = (utterance: string): Confirmation => {
+  if (utterance.trim().endsWith("?")) return UNCLEAR;
   const words = foldedWords(utterance);
-  if (words.length === 0 || words.length > MAX_ACCEPTANCE_WORDS) return false;
+  if (words.length === 0 || words.length > MAX_CONFIRMATION_WORDS) return UNCLEAR;
   let accepted = false;
+  let declined = false;
+  let closing = false;
   let at = 0;
   while (at < words.length) {
+    const declining = longestMatch(words, at, DECLINING);
     const accepting = longestMatch(words, at, ACCEPTING);
-    const filler = longestMatch(words, at, ACCEPTANCE_FILLER);
-    if (accepting === 0 && filler === 0) return false;
-    if (accepting >= filler) accepted = true;
-    at += Math.max(accepting, filler);
+    const closed = longestMatch(words, at, CLOSING);
+    const filler = longestMatch(words, at, CONFIRMATION_FILLER);
+    const longest = Math.max(declining, accepting, closed, filler);
+    if (longest === 0) return UNCLEAR;
+    if (declining === longest) declined = true;
+    else if (accepting === longest) accepted = true;
+    else if (closed === longest) closing = true;
+    at += longest;
   }
-  return accepted;
+  if (accepted === declined) return UNCLEAR;
+  return { answer: accepted ? "yes" : "no", closing };
 };
+
+export const isAcceptance = (utterance: string) => confirmationAnswer(utterance).answer === "yes";
+
+const MESSAGE_REQUEST =
+  /\b(?:message|messages|sms|texto|ecris|ecrire|ecrivez|write|mensagem|mensagens|escreve|escrever|escreva|mensaje|mensajes|escribe|escribir|escriba)\b/;
+
+const TEXT_QUESTION =
+  /\b(?:message|ecrire|ecris|dire|dis|envoyer|write|tell|say|send|mensagem|escrever|dizer|enviar|mandar|mensaje|escribir|decir|enviar)\b/;
+
+const joinedWords = (text: string) => foldedWords(text).join(" ");
+
+export const requestsMessage = (utterance: string) => MESSAGE_REQUEST.test(joinedWords(utterance));
+
+export const asksForMessageText = (speech: string) =>
+  speech.includes("?") && TEXT_QUESTION.test(joinedWords(speech));
 
 const PRESENT_HOLDER_QUESTION =
   /\b(?:who is|whos|who are|qui est|qui sont|quem e|quem sao|quien es|quienes son)\b|\b(?:current|currently|now|today|actual|actuel|actuelle|actuellement|atual|atualmente|actualmente|agora|ahora|hoje|hoy|maintenant|aujourdhui)\b/;

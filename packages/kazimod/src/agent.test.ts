@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { systemPrompt, toolChoiceFor } from "./agent";
+import { awaitsAnswer, systemPrompt, toolChoiceFor } from "./agent";
 import { makeOutbox } from "./outbox";
 
 describe("systemPrompt", () => {
@@ -50,6 +50,29 @@ describe("toolChoiceFor", () => {
     outbox.spoke('Shall I send Ana "Goodbye"?');
     outbox.hear("Yes.");
     expect(toolChoiceFor(outbox, true)).toEqual({ mode: "required", oneOf: ["SendMessage"] });
+  });
+
+  test("after an unclear answer to the read-back, the model may send it", () => {
+    const outbox = makeOutbox();
+    outbox.hear("Send Ana a message saying goodbye.");
+    outbox.prepare(goodbye);
+    outbox.spoke('Shall I send Ana "Goodbye"?');
+    outbox.hear("Hmm, I guess so, why not");
+    expect(toolChoiceFor(outbox, false).oneOf).toContain("SendMessage");
+  });
+
+  test("a read-back or a question for the text waits for an answer", () => {
+    const outbox = makeOutbox();
+    outbox.hear("Send Ana a message.");
+    outbox.spoke("What should the message to Ana say?", [{ roomId: "!ana", to: "Ana" }]);
+    expect(awaitsAnswer(outbox)).toBe(true);
+    outbox.hear("Goodbye.");
+    outbox.spoke('"Goodbye". Shall I send this message to Ana?');
+    expect(awaitsAnswer(outbox)).toBe(true);
+    outbox.hear("Yes.");
+    outbox.take();
+    outbox.spoke("Sent to Ana.");
+    expect(awaitsAnswer(outbox)).toBe(false);
   });
 
   test("a question about an office holder still searches first", () => {

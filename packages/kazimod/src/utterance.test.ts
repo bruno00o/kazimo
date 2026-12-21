@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   asksForCurrentOfficeHolder,
+  confirmationAnswer,
   farewellLine,
   isAcceptance,
   isFarewell,
@@ -224,6 +225,63 @@ describe("isAcceptance", () => {
       "Yes yes yes yes yes yes yes yes yes.",
     ]) {
       expect(isAcceptance(text)).toBe(false);
+    }
+  });
+});
+
+describe("confirmationAnswer", () => {
+  test("the answers heard on the frame after a read-back are a yes", () => {
+    for (const text of [
+      "Envoie ça, oui.",
+      "Envoie-le, le message.",
+      "Oui, envoie-le maintenant.",
+      "Manda lá a mensagem.",
+    ]) {
+      expect(confirmationAnswer(text)).toEqual({ answer: "yes", closing: false });
+    }
+  });
+
+  test("a yes that also ends the conversation says both", () => {
+    for (const text of [
+      "Oui, c'est tout.",
+      "Yes, that's all.",
+      "Sim, é tudo, obrigada.",
+      "Sí, eso es todo.",
+    ]) {
+      expect(confirmationAnswer(text)).toEqual({ answer: "yes", closing: true });
+    }
+  });
+
+  test("a refusal is a no, in each frame language", () => {
+    for (const text of [
+      "No.",
+      "No, don't send it.",
+      "Cancel it.",
+      "Non.",
+      "Non, annule.",
+      "N'envoie pas.",
+      "Laisse tomber.",
+      "Não.",
+      "Não mandes.",
+      "Esquece.",
+      "No, no lo envíes.",
+    ]) {
+      expect(confirmationAnswer(text).answer).toBe("no");
+    }
+    expect(confirmationAnswer("Non, c'est tout.")).toEqual({ answer: "no", closing: true });
+  });
+
+  test("a correction, a question or a mixed answer stays unclear", () => {
+    for (const text of [
+      "Non, envoie-le.",
+      "Oui mais dis plutôt lundi.",
+      "Envoie ?",
+      "Wait.",
+      "Comment ça va ?",
+      "Au revoir.",
+      "",
+    ]) {
+      expect(confirmationAnswer(text).answer).toBe("unclear");
     }
   });
 });

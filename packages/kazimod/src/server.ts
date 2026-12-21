@@ -111,6 +111,7 @@ interface AgentBridge {
   ask(question: string): Promise<AgentReply>;
   compose(question: string, reports: string[], speech: string): Promise<ComposedScreen>;
   conversationAlive(): boolean;
+  awaitingAnswer(): boolean;
   endConversation(): void;
 }
 
@@ -292,6 +293,7 @@ function start(
       turn: createVoiceTurn({
         listener: () => data.listener,
         conversationAlive: agent.conversationAlive,
+        awaitingAnswer: agent.awaitingAnswer,
         endConversation: agent.endConversation,
         log,
       }),
@@ -521,6 +523,7 @@ export class KioskServer extends Context.Service<
         ask: (question) => Effect.runPromise(agent.ask(question)),
         compose: (question, reports, speech) => Effect.runPromise(agent.compose(question, reports, speech)),
         conversationAlive: () => Effect.runSync(agent.conversationAlive()),
+        awaitingAnswer: () => Effect.runSync(agent.awaitingAnswer()),
         endConversation: () => Effect.runSync(agent.endConversation()),
       };
 
