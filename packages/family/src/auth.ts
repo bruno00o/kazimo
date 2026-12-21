@@ -84,7 +84,7 @@ const CLIENT_METADATA = {
 const MATRIX_API_SCOPE = "urn:matrix:client:api:*";
 const MATRIX_DEVICE_SCOPE_PREFIX = "urn:matrix:client:device:";
 const SESSION_KEY = "kazimo.session";
-const DEVICE_ID_KEY = "kazimo.device";
+const LEGACY_DEVICE_ID_KEY = "kazimo.device";
 const DEVICE_ID_LENGTH = 10;
 const DEVICE_ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const DEVICE_ID_ENTROPY_BYTES = DEVICE_ID_LENGTH * 2;
@@ -322,20 +322,16 @@ const clientIdFor = (metadata: AuthMetadata): Promise<string> => {
   return configured ? Promise.resolve(configured) : registerClient(metadata);
 };
 
-const ensureDeviceId = async (): Promise<string> => {
-  const existing = await secureStore.get(DEVICE_ID_KEY);
-  if (existing) return existing;
-  const deviceId = deviceIdFrom(Crypto.getRandomValues(new Uint8Array(DEVICE_ID_ENTROPY_BYTES)));
-  await secureStore.set(DEVICE_ID_KEY, deviceId);
-  return deviceId;
-};
+export const freshDeviceId = (): string =>
+  deviceIdFrom(Crypto.getRandomValues(new Uint8Array(DEVICE_ID_ENTROPY_BYTES)));
 
 export const signIn = async (homeserverInput: string): Promise<StoredSession> => {
   const homeserver = normalizeHomeserver(homeserverInput);
   const metadata = await discoverAuth(homeserver);
   const discovery = discoveryDocumentOf(metadata);
   const clientId = await clientIdFor(metadata);
-  const deviceId = await ensureDeviceId();
+  const deviceId = freshDeviceId();
+  await secureStore.remove(LEGACY_DEVICE_ID_KEY).catch(() => undefined);
   const request = new AuthRequest({
     clientId,
     redirectUri: REDIRECT_URI,

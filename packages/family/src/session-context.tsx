@@ -24,7 +24,7 @@ import {
 import { readEnv } from "./env";
 import { UnauthorizedError } from "./http";
 import { appStrings } from "./i18n";
-import { type MatrixHandle, startMatrix } from "./matrix";
+import { type MatrixHandle, purgeMatrixStores, startMatrix } from "./matrix";
 import {
   notificationPermissionUndecided,
   notifyMissedCall,
@@ -178,7 +178,10 @@ export function SessionProvider({
   const abandonSession = useCallback(() => {
     const handle = activeHandle.current;
     activeHandle.current = null;
-    if (handle) void endSession(handle).catch(() => undefined);
+    void (handle ? endSession(handle) : Promise.resolve())
+      .catch(() => undefined)
+      .then(() => purgeMatrixStores())
+      .catch(() => undefined);
     void clearSession().catch(() => undefined);
     void clearSecurityDone().catch(() => undefined);
     void clearNseCredentials().catch(() => undefined);
@@ -274,6 +277,7 @@ export function SessionProvider({
     activeHandle.current = null;
     const stored = await loadSession().catch(() => null);
     if (stored) await revokeAndForget(stored).catch(() => undefined);
+    await purgeMatrixStores().catch(() => undefined);
     await clearSecurityDone().catch(() => undefined);
     await clearNseCredentials().catch(() => undefined);
     forgetMessagePusher();

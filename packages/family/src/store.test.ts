@@ -1,11 +1,18 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { resolveSessionPaths, type StoreDirs, storeNamesOf, storeSuffixOf } from "./store";
+import {
+  purgeStores,
+  resolveSessionPaths,
+  type StoreDirs,
+  staleStoresOf,
+  storeNamesOf,
+  storeSuffixOf,
+} from "./store";
 
 const GROUP_URI = "file:///group";
 const DOCUMENT_URI = "file:///docs";
 const CACHE_URI = "file:///cache";
 
-const USER = "@maria:example.org";
+const USER = { userId: "@maria:example.org", deviceId: "KZ7M3Q9X2A" };
 const names = storeNamesOf(USER);
 
 let present: Set<string>;
@@ -21,6 +28,11 @@ const dirsWith = (container: string | null): StoreDirs => ({
     present.delete(uri);
     present.add(`${into}/${uri.split("/").pop()}`);
   },
+  list: (uri) =>
+    [...present].filter((entry) => entry.startsWith(`${uri}/`)).map((entry) => entry.slice(uri.length + 1)),
+  remove: async (uri) => {
+    present.delete(uri);
+  },
 });
 
 beforeEach(() => {
@@ -29,10 +41,81 @@ beforeEach(() => {
 });
 
 describe("store names", () => {
-  test("keeps one store per user", () => {
-    expect(storeSuffixOf(USER)).toBe("-maria-example-org");
-    expect(names.data).toBe("matrix-data--maria-example-org");
-    expect(names.cache).toBe("matrix-cache--maria-example-org");
+  test("keeps one store per user and device", () => {
+    expect(storeSuffixOf(USER.userId)).toBe("-maria-example-org");
+    expect(names.data).toBe("matrix-data--maria-example-org--KZ7M3Q9X2A");
+    expect(names.cache).toBe("matrix-cache--maria-example-org--KZ7M3Q9X2A");
+  });
+
+  test("a new sign in of the same user gets a new store", () => {
+    expect(storeNamesOf({ ...USER, deviceId: "QW3RTY7UIO" }).data).not.toBe(names.data);
+  });
+});
+
+const LEGACY_DATA = "matrix-data--maria-example-org";
+const LEGACY_CACHE = "matrix-cache--maria-example-org";
+const OLD_DEVICE = storeNamesOf({ ...USER, deviceId: "OLD0DEVICE" });
+
+describe("stale stores", () => {
+  test("keeps the current session and flags every other matrix store", () => {
+    expect(
+      staleStoresOf(
+        [names.data, names.cache, LEGACY_DATA, LEGACY_CACHE, OLD_DEVICE.data, "photos", "matrix-notes"],
+        names,
+      ),
+    ).toEqual([LEGACY_DATA, LEGACY_CACHE, OLD_DEVICE.data]);
+  });
+
+  test("without a session every matrix store is stale", () => {
+    expect(staleStoresOf([names.data, names.cache, "photos"], null)).toEqual([names.data, names.cache]);
+  });
+});
+
+describe("store purge", () => {
+  test("removes the legacy and older stores in the sandbox and the shared container", async () => {
+    for (const uri of [
+      `${GROUP_URI}/${names.data}`,
+      `${GROUP_URI}/${names.cache}`,
+      `${GROUP_URI}/${LEGACY_DATA}`,
+      `${GROUP_URI}/${LEGACY_CACHE}`,
+      `${DOCUMENT_URI}/${OLD_DEVICE.data}`,
+      `${CACHE_URI}/${OLD_DEVICE.cache}`,
+      `${DOCUMENT_URI}/photos`,
+    ]) {
+      present.add(uri);
+    }
+    const removed = await purgeStores(dirsWith(`${GROUP_URI}/`), names);
+    expect(removed.sort()).toEqual(
+      [
+        `${GROUP_URI}/${LEGACY_DATA}`,
+        `${GROUP_URI}/${LEGACY_CACHE}`,
+        `${DOCUMENT_URI}/${OLD_DEVICE.data}`,
+        `${CACHE_URI}/${OLD_DEVICE.cache}`,
+      ].sort(),
+    );
+    expect([...present].sort()).toEqual(
+      [`${GROUP_URI}/${names.data}`, `${GROUP_URI}/${names.cache}`, `${DOCUMENT_URI}/photos`].sort(),
+    );
+  });
+
+  test("sign out removes every matrix store", async () => {
+    present.add(`${GROUP_URI}/${names.data}`);
+    present.add(`${CACHE_URI}/${names.cache}`);
+    await purgeStores(dirsWith(GROUP_URI), null);
+    expect(present.size).toBe(0);
+  });
+
+  test("an unreadable or locked folder does not stop the purge", async () => {
+    present.add(`${DOCUMENT_URI}/${LEGACY_DATA}`);
+    present.add(`${CACHE_URI}/${LEGACY_CACHE}`);
+    const dirs: StoreDirs = {
+      ...dirsWith(null),
+      list: (uri) => {
+        if (uri === DOCUMENT_URI) throw new Error("denied");
+        return dirsWith(null).list(uri);
+      },
+    };
+    expect(await purgeStores(dirs, names)).toEqual([`${CACHE_URI}/${LEGACY_CACHE}`]);
   });
 });
 

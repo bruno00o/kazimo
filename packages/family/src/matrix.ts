@@ -10,7 +10,14 @@ import {
 } from "@unomed/react-native-matrix-sdk";
 import { Directory, Paths } from "expo-file-system";
 import { oauthSessionDataOf, type RotatedTokens, sessionDelegateOf } from "./auth";
-import { APP_GROUP, resolveSessionPaths, type SessionPaths, type StoreDirs } from "./store";
+import {
+  APP_GROUP,
+  purgeStores,
+  resolveSessionPaths,
+  type SessionPaths,
+  type StoreDirs,
+  storeNamesOf,
+} from "./store";
 
 const MAIN_PROCESS_HOLDER = "main-app";
 
@@ -30,7 +37,19 @@ const expoDirs = (): StoreDirs => ({
   move: async (uri, into) => {
     await new Directory(uri).move(new Directory(into));
   },
+  list: (uri) => {
+    const root = new Directory(uri);
+    return root.exists
+      ? root.list().flatMap((entry) => (entry instanceof Directory ? [entry.name] : []))
+      : [];
+  },
+  remove: async (uri) => {
+    const directory = new Directory(uri);
+    if (directory.exists) directory.delete();
+  },
 });
+
+export const purgeMatrixStores = (): Promise<string[]> => purgeStores(expoDirs(), null);
 
 export type MatrixHandle = {
   client: ClientLike;
@@ -72,7 +91,10 @@ export const startMatrix = async (
   credentials: MatrixCredentials,
   options: { bootstrapIdentity: boolean; watchers: MatrixWatchers },
 ): Promise<MatrixHandle> => {
-  const paths = await resolveSessionPaths(expoDirs(), credentials.userId);
+  const dirs = expoDirs();
+  const owner = { userId: credentials.userId, deviceId: credentials.deviceId };
+  const paths = await resolveSessionPaths(dirs, owner);
+  await purgeStores(dirs, storeNamesOf(owner));
   const restored = sessionOf(credentials);
   const delegate = sessionDelegateOf(restored, (tokens) => defer(() => options.watchers.onRotation(tokens)));
   let builder = new ClientBuilder()
