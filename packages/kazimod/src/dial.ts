@@ -19,6 +19,7 @@ const DIAL_RECONNECT_DELAY_MS = 2000;
 const DIAL_READ_BUFFER_BYTES = 512;
 const DIAL_MAX_LINE_LENGTH = 512;
 const DIAL_IDLE_READS_BEFORE_PROBE = 10;
+const DIAL_COMPLAINT_MAX_CHARS = 200;
 
 export class DialPortError extends Schema.TaggedError<DialPortError>()("DialPortError", {
   cause: Schema.Defect(),
@@ -28,6 +29,11 @@ export const takeDialLines = (pending: string, chunk: string): { lines: string[]
   const parts = (pending + chunk).split("\n");
   const rest = parts.pop() ?? "";
   return { lines: parts, pending: rest.length > DIAL_MAX_LINE_LENGTH ? "" : rest };
+};
+
+export const dialComplaintOf = (line: string): string | null => {
+  const text = line.replace(/[^\x20-\x7e]/g, "").trim();
+  return text === "" || text.startsWith("{") ? null : text.slice(0, DIAL_COMPLAINT_MAX_CHARS);
 };
 
 export type DialListening =
@@ -198,7 +204,11 @@ export class Dial extends Context.Service<Dial, DialApi>()("kazimo/kazimod/Dial"
             pending = taken.pending;
             for (const line of taken.lines) {
               const event = parseDialEvent(line);
-              if (event === null) continue;
+              if (event === null) {
+                const complaint = dialComplaintOf(line);
+                if (complaint !== null) yield* log(`says ${complaint}`);
+                continue;
+              }
               if (event.t !== "pong") yield* log(JSON.stringify(event));
               caps = dialCapsAfter(event, caps);
               for (const reply of dialRepliesTo(event, labels, screenOn, caps)) write?.(reply);

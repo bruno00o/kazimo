@@ -13,6 +13,7 @@ import { TestClock } from "effect/testing";
 import {
   DialPortError,
   dialCapsAfter,
+  dialComplaintOf,
   dialGreeting,
   dialHeartbeat,
   dialListenCommand,
@@ -258,5 +259,22 @@ describe("a daemon restart on a port that kept talking", () => {
 
     expect(port.written.at(-1)).toEqual({ t: "labels", ...FACES.rich });
     expect(dialListenCommand({ s: "wait", ms: 4000 }, caps)).toEqual({ t: "listen", s: "wait", ms: 4000 });
+  });
+});
+
+describe("dialComplaintOf", () => {
+  test("keeps what the firmware prints when it crashes, without its colour codes", () => {
+    expect(dialComplaintOf("\u001b[0;31mE (5312) task_wdt:  - IDLE0 (CPU 0)\r")).toContain(
+      "task_wdt:  - IDLE0 (CPU 0)",
+    );
+  });
+
+  test("stays quiet on blank lines and on messages from a newer protocol", () => {
+    expect(dialComplaintOf("\r")).toBeNull();
+    expect(dialComplaintOf('{"t":"stats","fw":"9"}')).toBeNull();
+  });
+
+  test("cuts an endless line", () => {
+    expect(dialComplaintOf("x".repeat(500))).toHaveLength(200);
   });
 });

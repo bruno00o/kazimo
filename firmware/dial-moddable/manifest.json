@@ -23,6 +23,7 @@
 			"./src/view",
 			"./src/icons",
 			"./src/motion",
+			"./src/pace",
 			"./src/protocol",
 			"./src/sun"
 		],

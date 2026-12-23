@@ -11,7 +11,7 @@ import {
   isDialTint,
 } from "dial";
 
-export const FIRMWARE_VERSION = "2.3.0-moddable";
+export const FIRMWARE_VERSION = "2.3.1-moddable";
 
 export const STYLES = ["parity", "rows", "pills", "icons"] as const;
 export type Style = (typeof STYLES)[number];

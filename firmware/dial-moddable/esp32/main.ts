@@ -4,6 +4,7 @@ import Timer from "timer";
 import * as usb from "usbcdc";
 import { DialApp } from "app";
 import { Hardware } from "hardware";
+import { pace } from "pace";
 import { STYLES, type Style } from "protocol";
 import { DialView, SCREEN_SIZE } from "view";
 
@@ -26,7 +27,7 @@ const app = new DialApp(
 const hardware = new Hardware(app, usb.uptime());
 app.start();
 
-Timer.repeat(() => {
+pace(Timer, () => {
   const now = usb.uptime();
   for (let line = usb.readLine(); line !== undefined; line = usb.readLine()) {
     try {

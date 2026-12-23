@@ -24,7 +24,7 @@ const setup = () => {
   return { app, sent, screens, poco, at, receive: (line: string) => app.receive(line, clock) };
 };
 
-const HELLO = { t: "hello", fw: "2.3.0-moddable", caps: ["title", "icons", "listen", "volume", "tint", "screen", "sun"] };
+const HELLO = { t: "hello", fw: "2.3.1-moddable", caps: ["title", "icons", "listen", "volume", "tint", "screen", "sun"] };
 const RINGING = '{"t":"labels","green":"Atender","magenta":"Recusar","title":"João","gi":"call","mi":"hangup"}';
 const LIVE = '{"t":"labels","green":"","magenta":""}';
 const CREAM = 0xf2efe9;

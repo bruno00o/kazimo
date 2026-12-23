@@ -12,6 +12,7 @@
       "app": ["./src/app.ts"],
       "icons": ["./src/icons.ts"],
       "motion": ["./src/motion.ts"],
+      "pace": ["./src/pace.ts"],
       "protocol": ["./src/protocol.ts"],
       "sun": ["./src/sun.ts"],
       "view": ["./src/view.ts"],

@@ -90,7 +90,7 @@ describe("commands from the host", () => {
 
 describe("events to the host", () => {
   test("the firmware advertises the person colour and the night screen", () => {
-    expect(hello()).toEqual({ t: "hello", fw: "2.3.0-moddable", caps: ["title", "icons", "listen", "volume", "tint", "screen", "sun"] });
+    expect(hello()).toEqual({ t: "hello", fw: "2.3.1-moddable", caps: ["title", "icons", "listen", "volume", "tint", "screen", "sun"] });
     expect(CAPABILITIES).toContain("tint");
     expect(CAPABILITIES).toContain("screen");
   });
@@ -98,7 +98,7 @@ describe("events to the host", () => {
   test("the daemon parser accepts every event the firmware sends, capabilities included", () => {
     expect(parseDialEvent(encode(hello()))).toEqual({
       t: "hello",
-      fw: "2.3.0-moddable",
+      fw: "2.3.1-moddable",
       caps: ["title", "icons", "listen", "volume", "tint", "screen", "sun"],
     });
     expect(parseDialEvent(encode({ t: "wheel", d: -1 }))).toEqual({ t: "wheel", d: -1 });
