@@ -1,5 +1,7 @@
 import { Effect } from "effect";
 
+const PORT_SETUP_LIMIT_MS = 3000;
+
 export const serialDevicePath = (configured: string, platform: string): string =>
   platform === "darwin" ? configured.replace(/^\/dev\/tty\./, "/dev/cu.") : configured;
 
@@ -18,17 +20,24 @@ export const serialPortSettings = (path: string, platform: string, baudRate: num
   "0",
   "time",
   "1",
+  ...(platform === "darwin" ? [] : ["-drain"]),
 ];
 
-export const configureSerialPort = async (path: string, platform: string, baudRate: number) => {
-  const stty = Bun.spawn(serialPortSettings(path, platform, baudRate), {
+export const runWithin = async (command: string[], limitMs: number) => {
+  const child = Bun.spawn(command, {
     stdout: "ignore",
     stderr: "pipe",
+    timeout: limitMs,
+    killSignal: "SIGKILL",
   });
-  const complaint = await new Response(stty.stderr).text();
-  const status = await stty.exited;
-  if (status !== 0) throw new Error(complaint.trim() || `stty exited with ${status}`);
+  const complaint = await new Response(child.stderr).text();
+  const status = await child.exited;
+  if (child.signalCode !== null) throw new Error(`${command[0]} stopped by ${child.signalCode}`);
+  if (status !== 0) throw new Error(complaint.trim() || `${command[0]} exited with ${status}`);
 };
+
+export const configureSerialPort = (path: string, platform: string, baudRate: number) =>
+  runWithin(serialPortSettings(path, platform, baudRate), PORT_SETUP_LIMIT_MS);
 
 export const drainSerialInput = <E>(read: () => Promise<number>, onError: (cause: unknown) => E) =>
   Effect.gen(function* () {

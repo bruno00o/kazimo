@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
-import { drainSerialInput, serialDevicePath, serialPortSettings } from "./serial";
+import { drainSerialInput, runWithin, serialDevicePath, serialPortSettings } from "./serial";
 
 const BAUD_RATE = 115200;
 
@@ -50,7 +50,30 @@ describe("serialPortSettings", () => {
     const settings = serialPortSettings("/dev/ttyACM0", "linux", BAUD_RATE);
     expect(settings).toContain("raw");
     expect(settings).toContain("-echo");
-    expect(settings.slice(-4)).toEqual(["min", "0", "time", "1"]);
+    expect(settings.slice(-5)).toEqual(["min", "0", "time", "1", "-drain"]);
+  });
+
+  test("never waits for unsent bytes on linux, where a paused port would hold it forever", () => {
+    expect(serialPortSettings("/dev/ttyUSB0", "linux", BAUD_RATE)).toContain("-drain");
+    expect(serialPortSettings("/dev/cu.usbserial-1", "darwin", BAUD_RATE)).not.toContain("-drain");
+  });
+});
+
+describe("runWithin", () => {
+  test("gives up on a command that never returns", async () => {
+    const started = performance.now();
+    await expect(runWithin(["sleep", "20"], 50)).rejects.toThrow("sleep stopped by SIGKILL");
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
+  test("passes on what the command complained about", async () => {
+    await expect(runWithin(["sh", "-c", "echo no such port >&2; exit 1"], 5000)).rejects.toThrow(
+      "no such port",
+    );
+  });
+
+  test("returns once the command succeeded", async () => {
+    await expect(runWithin(["true"], 5000)).resolves.toBeUndefined();
   });
 });
 
