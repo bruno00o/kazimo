@@ -12,7 +12,6 @@ import { KioskBridge } from "./bridge";
 import { type AgentConfig, daemonConfig } from "./config";
 import { FrameLanguageService } from "./language";
 import { makeOutbox, type Outbox, preparedReport, repeatedReport, sentReport } from "./outbox";
-import { prunedRingDevices, type RingDeviceBook, ringContact } from "./ring";
 import { mentionsPlace } from "./utterance";
 
 export const HeardSpeech = Context.Reference<string>("kazimo/kazimod/HeardSpeech", {
@@ -578,14 +577,6 @@ export const AgentToolkitLayer = AgentToolkit.toLayer(
     const config = yield* daemonConfig;
     const bridge = yield* KioskBridge;
     const language = yield* FrameLanguageService;
-    const ringBook: RingDeviceBook = {
-      tokens: (userId) => bridge.ringDevices()[userId] ?? [],
-      forget: (userId, tokens) =>
-        bridge.setRingDevices(prunedRingDevices(bridge.ringDevices(), userId, tokens)),
-      reportStale: (userId, tokens) => {
-        bridge.send({ type: "ring-stale", userId, tokens });
-      },
-    };
     return AgentToolkit.of({
       CurrentTime: () => Effect.sync(() => localNow(language.current())),
       Weather: ({ place }) =>
@@ -646,7 +637,6 @@ export const AgentToolkitLayer = AgentToolkit.toLayer(
           if (!bridge.send({ type: "place-call", roomId: match.contact.roomId })) {
             return { report: SCREEN_OFFLINE };
           }
-          void ringContact(config.ring, match.contact, crypto.randomUUID(), ringBook);
           return { report: `Calling ${match.contact.displayName} now.`, screen: true };
         }),
       PrepareMessage: ({ to, text }) =>

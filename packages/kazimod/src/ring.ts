@@ -7,6 +7,7 @@ import {
   type RingRequest,
   type RingResponse,
 } from "@kazimo/shared";
+import type { KioskBridgeApi } from "./bridge";
 import type { RingConfig } from "./config";
 
 export const RING_TIMEOUT_MS = 2000;
@@ -126,4 +127,29 @@ export const ringContact = (
       book.reportStale(contact.userId, published);
     })
     .catch((error) => log(`gateway unreachable: ${error instanceof Error ? error.message : "unknown"}`));
+};
+
+type RingBridge = Pick<KioskBridgeApi, "contacts" | "ringDevices" | "setRingDevices" | "send">;
+
+const ringBookOf = (bridge: RingBridge): RingDeviceBook => ({
+  tokens: (userId) => bridge.ringDevices()[userId] ?? [],
+  forget: (userId, tokens) => bridge.setRingDevices(prunedRingDevices(bridge.ringDevices(), userId, tokens)),
+  reportStale: (userId, tokens) => {
+    bridge.send({ type: "ring-stale", userId, tokens });
+  },
+});
+
+export const ringPlacedCall = (
+  config: RingConfig | null,
+  bridge: RingBridge,
+  roomId: string,
+  callId: string,
+  send: typeof fetch = fetch,
+): Promise<void> => {
+  const contact = bridge.contacts().find((candidate) => candidate.roomId === roomId);
+  if (!contact) {
+    log("a call was placed to a room that is no contact");
+    return Promise.resolve();
+  }
+  return ringContact(config, contact, callId, ringBookOf(bridge), send);
 };

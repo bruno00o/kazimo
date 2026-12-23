@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
   type Contact,
+  type DaemonToKiosk,
   parseRingRequest,
   RING_MAX_DEVICE_TOKENS,
   type RingDevices,
+  type RingRequest,
   type RingResponse,
 } from "@kazimo/shared";
 import type { RingConfig } from "./config";
@@ -13,6 +15,7 @@ import {
   prunedRingDevices,
   type RingDeviceBook,
   ringContact,
+  ringPlacedCall,
   ringRequestFor,
   ringSummary,
   ringUrl,
@@ -259,5 +262,67 @@ describe("ringContact", () => {
     );
     expect(kept.devices()).toEqual({ [contact.userId]: [published] });
     expect(kept.stale).toEqual([]);
+  });
+});
+
+describe("ringPlacedCall", () => {
+  const screenWith = (contacts: Contact[], devices: RingDevices) => {
+    const sent: DaemonToKiosk[] = [];
+    let table = devices;
+    return {
+      sent,
+      devices: () => table,
+      bridge: {
+        contacts: () => contacts,
+        ringDevices: () => table,
+        setRingDevices: (next: RingDevices) => {
+          table = next;
+        },
+        send: (message: DaemonToKiosk) => {
+          sent.push(message);
+          return true;
+        },
+      },
+    };
+  };
+
+  const gateway = (result: Partial<RingResponse["results"][number]> = {}) => {
+    const rung: RingRequest[] = [];
+    const send = (async (_url: string, init: RequestInit) => {
+      rung.push(JSON.parse(String(init.body)) as RingRequest);
+      return Response.json({
+        callId,
+        results: [{ index: 0, ok: true, status: 200, reason: null, stale: false, ...result }],
+      });
+    }) as unknown as typeof fetch;
+    return { rung, send };
+  };
+
+  test("rings the phones of the contact whose room the screen called", async () => {
+    const other: Contact = { userId: "@joao:kazimo.dev", displayName: "Joao", roomId: "!other:kazimo.dev" };
+    const screen = screenWith([other, contact], {
+      [contact.userId]: [published],
+      [other.userId]: [secondPublished],
+    });
+    const { rung, send } = gateway();
+    await ringPlacedCall(dynamicConfig, screen.bridge, contact.roomId, callId, send);
+    expect(rung).toHaveLength(1);
+    expect(rung[0]?.callee.deviceTokens).toEqual([published]);
+    expect(rung[0]?.roomId).toBe(contact.roomId);
+  });
+
+  test("rings nobody for a room that is no contact", async () => {
+    const screen = screenWith([contact], { [contact.userId]: [published] });
+    const { rung, send } = gateway();
+    await ringPlacedCall(dynamicConfig, screen.bridge, "!elsewhere:kazimo.dev", callId, send);
+    expect(rung).toEqual([]);
+  });
+
+  test("drops a dead phone and has the screen rewrite the event", async () => {
+    const screen = screenWith([contact], { [contact.userId]: [published] });
+    const { send } = gateway({ ok: false, status: 410, reason: "Unregistered", stale: true });
+    await ringPlacedCall(dynamicConfig, screen.bridge, contact.roomId, callId, send);
+    expect(screen.devices()).toEqual({});
+    expect(screen.sent).toEqual([{ type: "ring-stale", userId: contact.userId, tokens: [published] }]);
   });
 });

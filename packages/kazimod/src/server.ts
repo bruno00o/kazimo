@@ -29,6 +29,7 @@ import { kioskConfigOf } from "./kiosk-config";
 import { type FrameLanguageApi, FrameLanguageService } from "./language";
 import { createListener, type Listener } from "./listen";
 import { Presence, type PresenceApi } from "./presence";
+import { ringPlacedCall } from "./ring";
 import { currentWeather, imageSearchUrl } from "./tools";
 import { createVoiceTurn, type VoiceTurn } from "./turn";
 import { createVoiceState, type VoiceSignal, type VoiceState } from "./voice-state";
@@ -454,6 +455,8 @@ function start(
         } else if (msg.type === "call-state") {
           if (msg.active) ws.data.voice?.reset();
           ws.data.turn.callChanged(msg.active);
+        } else if (msg.type === "call-placed") {
+          void ringPlacedCall(config.ring, bridge, msg.roomId, crypto.randomUUID());
         } else if (msg.type === "fault") log(`kiosk fault: ${msg.reason.slice(0, FAULT_REASON_MAX_CHARS)}`);
         else if (msg.type === "capture-start") {
           if (ws.data.listener) ws.data.listener.forceStart();

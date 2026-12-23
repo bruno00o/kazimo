@@ -116,6 +116,7 @@ export interface KioskCallbacks {
   reportActivity: (activity: ActivitySummary) => void;
   reportContacts: (contacts: Contact[]) => void;
   reportRingDevices: (devices: RingDevices) => void;
+  reportCallPlaced: (roomId: string) => void;
   reportPaired: (paired: boolean) => void;
   reportDialLabels: (labels: DialLabelSet) => void;
   reportDialScreen: (on: boolean) => void;
@@ -572,7 +573,11 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       if (!calleeId) return;
       outgoingCallee = { roomId, userId: calleeId };
       const callee = await personFor(room, calleeId);
-      if (!USER_DRIVEN_MODES.has(mode) || !mountCall(room, callee, "start_call_dm")) outgoingCallee = null;
+      if (!USER_DRIVEN_MODES.has(mode) || !mountCall(room, callee, "start_call_dm")) {
+        outgoingCallee = null;
+        return;
+      }
+      callbacks.reportCallPlaced(roomId);
     };
 
     placeCallSink = (roomId) => void placeCall(roomId);

@@ -257,6 +257,7 @@ export type KioskToDaemon =
   | { type: "playback-end" }
   | { type: "voice-stopped" }
   | { type: "call-state"; active: boolean }
+  | { type: "call-placed"; roomId: string }
   | { type: "fault"; reason: string }
   | { type: "activity"; activity: ActivitySummary }
   | { type: "announce"; announcement: Announcement }
