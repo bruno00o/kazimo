@@ -47,6 +47,7 @@ import {
   cleared,
   emptyActivity,
   withMissed,
+  withOnlyFrom,
   withoutMissedFrom,
   withoutUnreadFrom,
   withoutUnreadItem,
@@ -56,12 +57,20 @@ import {
 import { dialIntentFor, dialLabelsFor } from "../dial";
 import { type FaceEntry, faceEntries, faceName, focusAfter } from "../faces";
 import { type Strings, stringsFor } from "../i18n";
-import { createIdleReturn, returnsToIdle } from "../idle";
+import { createIdleReturn, returnsToIdle, type Schedule } from "../idle";
 import { isNightAt } from "../night";
 import { mainScreenOn, mayAutoAnswer, mayInterrupt } from "../presence";
 import { playConnected, playEnded, playMessage, startRinging, stopRinging } from "../sounds";
+import { isControlClaimValid, mayReachFrame } from "./access";
 import { controlRoomCreation, settingsChanged } from "./bootstrap";
 import { CallHost, type CallIntent, RTC_MEMBER_TYPES } from "./call";
+import {
+  callPresence,
+  createCallWatch,
+  isActiveMembership,
+  RING_TIMEOUT_MS,
+  rtcMembershipsOf,
+} from "./call-watch";
 import {
   adminContactContent,
   adminContactSeed,
@@ -93,7 +102,6 @@ const RETRY_BASE_MS = 5000;
 const RETRY_MAX_MS = 60_000;
 const RELOAD_AFTER_FAILURES = 5;
 const NIGHT_CHECK_MS = 30_000;
-const RING_TIMEOUT_MS = 90_000;
 const UNREAD_BODY_MAX_CHARS = 200;
 const RTC_MEMBER_POWER_LEVEL = 0;
 const RECONCILE_DEBOUNCE_MS = 500;
@@ -153,7 +161,10 @@ interface UnreadPayload {
   photo: PhotoRef | null;
 }
 
-export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
+export function startKiosk(
+  callbacks: KioskCallbacks,
+  connectClient: typeof createClient = createClient,
+): KioskHandle {
   let stopped = false;
   let client: MatrixClient | null = null;
   let callHost: CallHost | null = null;
@@ -190,7 +201,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     callbacks.setLang(config.lang);
     if (config.enrollment) return;
 
-    const matrix = createClient({
+    const matrix = connectClient({
       baseUrl: config.homeserverUrl,
       accessToken: config.accessToken,
       userId: config.userId,
@@ -261,12 +272,20 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     let ringing: { roomId: string; sender: string; caller: Person } | null = null;
     let controlRoomId: string | null = null;
     let namedContacts = new Map<string, FrameContact>();
-    let hiddenContacts = new Set<string>();
+    const grantedAdmins = new Set(config.bootstrap ? [config.bootstrap.adminUserId] : []);
+    const configuredContacts = new Set(config.contacts);
     let personTints = new Map<string, PersonTint>();
 
-    const findControlRoom = () =>
-      joinedRooms().find((room) => room.currentState.getStateEvents(CONTROL_EVENT_TYPE, "") !== null)
-        ?.roomId ?? null;
+    const isControl = (room: Room) =>
+      isControlClaimValid(
+        {
+          creatorId: room.currentState.getStateEvents(EventType.RoomCreate, "")?.getSender() ?? null,
+          markerSenderId: room.currentState.getStateEvents(CONTROL_EVENT_TYPE, "")?.getSender() ?? null,
+        },
+        config.userId,
+      );
+
+    const findControlRoom = () => joinedRooms().find(isControl)?.roomId ?? null;
 
     let frameSettings: FrameSettings | null = null;
     const reportFrameSettings = () => {
@@ -300,7 +319,6 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     const refreshNamedContacts = () => {
       const entries = contactStateEntries();
       namedContacts = desiredContacts(entries);
-      hiddenContacts = removedContacts(entries);
       personTints = contactTints(entries);
     };
 
@@ -355,6 +373,19 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       return authority ? controlAdminsOf(authority, memberIds, config.userId) : [];
     };
 
+    const mayReach = (userId: string): boolean => {
+      const entries = contactStateEntries();
+      return mayReachFrame(
+        {
+          removed: removedContacts(entries),
+          contacts: new Set(desiredContacts(entries).keys()),
+          admins: new Set([...controlAdminIds(), ...grantedAdmins]),
+          configured: configuredContacts,
+        },
+        userId,
+      );
+    };
+
     let adminContactSeeded = false;
     const seedAdminContact = async (candidates: readonly string[]) => {
       const roomId = controlRoomId;
@@ -407,6 +438,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         await reply(PAIRING_FAILED);
         return;
       }
+      grantedAdmins.add(sender);
       const roomId = controlRoomId ?? (await createControlRoom());
       setControlRoom(roomId);
       await matrix.invite(roomId, sender).catch((error) => console.error("control invite failed", error));
@@ -420,8 +452,13 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     const isNightNow = () => isNightAt(new Date(), config.nightStartHour, config.nightEndHour);
 
     const addPhotos = (incoming: PhotoRef[]) => {
-      photos = [...incoming, ...photos].sort((a, b) => b.timestamp - a.timestamp).slice(0, PHOTO_POOL_SIZE);
+      photos = [...incoming, ...photos]
+        .filter((photo) => photo.sender !== null && mayReach(photo.sender))
+        .sort((a, b) => b.timestamp - a.timestamp)
+        .slice(0, PHOTO_POOL_SIZE);
     };
+
+    const callOnScreen = () => mode === "incoming-call" || mode === "in-call";
 
     let strings: Strings = stringsFor(config.lang);
     let lastDialLabels = "";
@@ -505,23 +542,21 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       };
     };
 
-    const idleReturn = createIdleReturn(
-      (fn, ms) => {
-        const timer = setTimeout(() => {
-          timers.delete(timer);
-          fn();
-        }, ms);
-        timers.add(timer);
-        return () => {
-          clearTimeout(timer);
-          timers.delete(timer);
-        };
-      },
-      config.idleReturnSeconds * 1000,
-      () => {
-        if (!stopped && returnsToIdle(mode)) showIdle();
-      },
-    );
+    const schedule: Schedule = (fn, ms) => {
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        fn();
+      }, ms);
+      timers.add(timer);
+      return () => {
+        clearTimeout(timer);
+        timers.delete(timer);
+      };
+    };
+
+    const idleReturn = createIdleReturn(schedule, config.idleReturnSeconds * 1000, () => {
+      if (!stopped && returnsToIdle(mode)) showIdle();
+    });
     const scheduleIdleReturn = idleReturn.arm;
 
     assistantSink = (tree) => {
@@ -535,7 +570,27 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       scheduleIdleReturn();
     };
 
+    const callWatch = createCallWatch(
+      schedule,
+      () => performance.now(),
+      (missing) => {
+        if (stopped) return;
+        callbacks.reportFault(`call hung up, ${missing} side missing`);
+        hangUp();
+      },
+    );
+
+    const watchCall = (roomId: string, intent: CallIntent) => {
+      const memberships = () => {
+        const room = matrix.getRoom(roomId);
+        return room ? rtcMembershipsOf(room) : [];
+      };
+      const staleIds = new Set(memberships().map((membership) => membership.eventId));
+      callWatch.start(intent, () => callPresence(memberships(), config.userId, staleIds, Date.now()));
+    };
+
     const endCall = () => {
+      callWatch.stop();
       outgoingCallee = null;
       if (stopped || mode !== "in-call") return;
       playEnded();
@@ -543,7 +598,8 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     };
 
     const hangUp = () => {
-      if (!callHost || mode !== "in-call") return;
+      if (!callHost?.active) return;
+      callWatch.stop();
       void callHost.hangup().then(endCall, endCall);
     };
 
@@ -552,6 +608,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       if (stopped || !callHost || !container) return false;
       show({ kind: "in-call", caller: person });
       callHost.mount(room.roomId, container, endCall, intent);
+      watchCall(room.roomId, intent);
       return true;
     };
 
@@ -603,13 +660,13 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
 
     const ring = async (room: Room, callerId: string) => {
       const caller = await personFor(room, callerId);
-      if (stopped || mode === "in-call") return;
+      if (stopped || mode === "in-call" || !mayReach(callerId)) return;
       ringing = { roomId: room.roomId, sender: callerId, caller };
       show({ kind: "incoming-call", caller });
       startRinging();
       setActivity(withRinging(activity, caller.displayName));
       later(() => {
-        if (ringing?.roomId !== room.roomId || mode !== "incoming-call") return;
+        if (ringing?.roomId !== room.roomId || mode !== "incoming-call" || !mayReach(callerId)) return;
         if (mayAutoAnswer(isNightNow(), presence)) connect(room, caller);
       }, config.autoAnswerDelayMs);
       later(() => {
@@ -635,12 +692,12 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     const faceRoomViews = () =>
       joinedRooms().map((room) => ({
         roomId: room.roomId,
-        isControl: room.currentState.getStateEvents(CONTROL_EVENT_TYPE, "") !== null,
+        isControl: isControl(room),
         memberIds: room.getJoinedMembers().map((member) => member.userId),
         lastActive: room.getLastActiveTimestamp(),
       }));
 
-    const currentFaces = () => faceEntries(faceRoomViews(), config.userId, hiddenContacts);
+    const currentFaces = () => faceEntries(faceRoomViews(), config.userId, mayReach);
 
     const avatarMxcOf = (entry: FaceEntry) =>
       matrix.getRoom(entry.roomId)?.getMember(entry.userId)?.getMxcAvatarUrl() ?? null;
@@ -784,7 +841,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       for (const event of [...events].reverse()) {
         if (messages.length >= limit) break;
         const sender = event.getSender();
-        if (!sender || sender === config.userId) continue;
+        if (!sender || sender === config.userId || !mayReach(sender)) continue;
         await matrix.decryptEventIfNeeded(event);
         if (event.getType() !== "m.room.message") continue;
         const content = event.getContent();
@@ -849,6 +906,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         await pair(room, sender, text.slice(PAIRING_PREFIX.length));
         return;
       }
+      if (!mayReach(sender)) return;
 
       const recordUnread = (kind: "text" | "photo", body: string | null, photo: PhotoRef | null) => {
         pendingReads.set(room.roomId, event);
@@ -869,7 +927,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
 
       if (content.msgtype === "m.image") {
         const photo = await photoFromEvent(matrix, event);
-        if (!photo || stopped) return;
+        if (!photo || stopped || !mayReach(sender)) return;
         addPhotos([photo]);
         photoIndex = 0;
         if (!mayInterrupt(night, presence) || !INTERRUPTIBLE_MODES.has(mode)) {
@@ -893,7 +951,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     let lastContacts = "";
     const reportContacts = () => {
       refreshNamedContacts();
-      const snapshot: Contact[] = contactSnapshot(faceRoomViews(), config.userId, hiddenContacts, (entry) =>
+      const snapshot: Contact[] = contactSnapshot(faceRoomViews(), config.userId, mayReach, (entry) =>
         nameOf(entry.userId, matrix.getRoom(entry.roomId)?.getMember(entry.userId)?.name ?? entry.userId),
       );
       const encoded = JSON.stringify(snapshot);
@@ -902,10 +960,26 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       callbacks.reportContacts(snapshot);
     };
 
+    const applyAccess = () => {
+      for (const adminId of controlAdminIds()) grantedAdmins.delete(adminId);
+      refreshNamedContacts();
+      if (ringing && !mayReach(ringing.sender)) decline();
+      for (const [roomId, event] of pendingReads) {
+        if (!mayReach(event.getSender() ?? "")) pendingReads.delete(roomId);
+      }
+      const allowed = withOnlyFrom(activity, mayReach);
+      if (allowed !== activity) setActivity(allowed);
+      const poolSize = photos.length;
+      addPhotos([]);
+      if (photos.length !== poolSize && mode === "idle") showIdle();
+      if (mode === "faces" && facePeople.some((person) => !mayReach(person.userId))) showIdle();
+      reportContacts();
+    };
+
     const roomViews = (): RoomView[] =>
       joinedRooms().map((room) => ({
         roomId: room.roomId,
-        isControl: room.currentState.getStateEvents(CONTROL_EVENT_TYPE, "") !== null,
+        isControl: isControl(room),
         memberIds: room
           .getMembers()
           .filter((member) => member.membership === "join" || member.membership === "invite")
@@ -1052,9 +1126,17 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       }, RECONCILE_DEBOUNCE_MS);
     };
 
+    controlRoomId = findControlRoom();
+    callbacks.reportPaired(controlRoomId !== null);
+    reportFrameSettings();
+    refreshNamedContacts();
+
     matrix.on(RoomStateEvent.Members, (event: MatrixEvent) => {
       if (stopped) return;
-      if (event.getRoomId() === controlRoomId) scheduleReconcile();
+      if (event.getRoomId() === controlRoomId) {
+        scheduleReconcile();
+        applyAccess();
+      }
       reportContacts();
       reportRingDevices();
     });
@@ -1071,7 +1153,14 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     matrix.on(RoomStateEvent.Events, (event: MatrixEvent) => {
       if (stopped) return;
       if (event.getType() === CONTACT_EVENT_TYPE) {
-        if (event.getRoomId() === controlRoomId) scheduleReconcile();
+        if (event.getRoomId() === controlRoomId) {
+          scheduleReconcile();
+          applyAccess();
+        }
+        return;
+      }
+      if (event.getType() === EventType.RoomPowerLevels) {
+        if (event.getRoomId() === controlRoomId) applyAccess();
         return;
       }
       if (event.getType() === SETTINGS_EVENT_TYPE) {
@@ -1094,11 +1183,11 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         outgoingCallee = null;
         setActivity(withoutMissedFrom(activity, sender));
       }
-      if (mode === "incoming-call" || mode === "in-call") return;
+      if (callOnScreen()) return;
       const roomId = event.getRoomId();
       if (roomId === controlRoomId) return;
       const room = roomId ? matrix.getRoom(roomId) : null;
-      if (room?.getMyMembership() !== "join") return;
+      if (room?.getMyMembership() !== "join" || !mayReach(sender)) return;
       void ring(room, sender);
     });
 
@@ -1116,7 +1205,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
       if (stopped || membership !== "invite") return;
       const inviter = room.getMember(config.userId)?.events.member?.getSender();
       const pairingOpen = config.pairing !== null && controlRoomId === null;
-      if (!pairingOpen && config.contacts && (!inviter || !config.contacts.includes(inviter))) {
+      if (!pairingOpen && !(inviter && mayReach(inviter))) {
         console.warn(`invite ignored from ${inviter ?? "unknown"}: ${room.roomId}`);
         return;
       }
@@ -1124,7 +1213,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
         .joinRoom(room.roomId)
         .then(async (joined) => {
           reportUnencrypted(joined);
-          addPhotos(await loadRecentPhotos(matrix, joined));
+          addPhotos(await loadRecentPhotos(matrix, joined, mayReach));
           if (stopped) return;
           const found = findControlRoom();
           if (found) {
@@ -1141,29 +1230,25 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     const ongoingCall = () => {
       for (const room of joinedRooms()) {
         if (room.roomId === controlRoomId) continue;
-        for (const type of RTC_MEMBER_TYPES) {
-          for (const event of room.currentState.getStateEvents(type)) {
-            const sender = event.getSender();
-            if (sender && sender !== config.userId && Object.keys(event.getContent()).length > 0) {
-              return { room, sender };
-            }
-          }
-        }
+        const caller = rtcMembershipsOf(room).find(
+          (membership) =>
+            membership.sender !== config.userId &&
+            isActiveMembership(membership, Date.now()) &&
+            mayReach(membership.sender),
+        );
+        if (caller) return { room, sender: caller.sender };
       }
       return null;
     };
 
     for (const room of joinedRooms()) {
       reportUnencrypted(room);
-      addPhotos(await loadRecentPhotos(matrix, room));
+      addPhotos(await loadRecentPhotos(matrix, room, mayReach));
       if (stopped) return;
     }
-    controlRoomId = findControlRoom();
-    callbacks.reportPaired(controlRoomId !== null);
-    reportFrameSettings();
     reportContacts();
     reportRingDevices();
-    showIdle();
+    if (mode === "idle") showIdle();
     if (config.bootstrap) {
       await welcomeAdmin(config.bootstrap).catch((error) =>
         console.error("control room bootstrap failed", error),
@@ -1171,7 +1256,7 @@ export function startKiosk(callbacks: KioskCallbacks): KioskHandle {
     } else if (controlRoomId) void reconcileContacts();
 
     const ongoing = ongoingCall();
-    if (ongoing) void ring(ongoing.room, ongoing.sender);
+    if (ongoing && !callOnScreen()) void ring(ongoing.room, ongoing.sender);
 
     const rotate = setInterval(() => {
       if (stopped || mode !== "idle" || photos.length < 2) return;

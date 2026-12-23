@@ -41,6 +41,16 @@ export const withoutUnreadItem = (activity: ActivitySummary, item: UnreadItem): 
   unread: activity.unread.filter((candidate) => candidate !== item),
 });
 
+export const withOnlyFrom = (
+  activity: ActivitySummary,
+  mayReach: (userId: string) => boolean,
+): ActivitySummary => {
+  const unread = activity.unread.filter((item) => mayReach(item.userId));
+  const missed = activity.missed.filter((call) => mayReach(call.userId));
+  const unchanged = unread.length === activity.unread.length && missed.length === activity.missed.length;
+  return unchanged ? activity : { ...activity, unread, missed };
+};
+
 export const cleared = (activity: ActivitySummary, what: "unread" | "missed"): ActivitySummary => ({
   ...activity,
   [what]: [],

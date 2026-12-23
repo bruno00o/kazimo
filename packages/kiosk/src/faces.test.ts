@@ -3,6 +3,7 @@ import { emptyActivity, withMissed, withUnread } from "./activity";
 import { type FaceRoom, faceEntries, faceMarker, faceMarkers, faceName, focusAfter } from "./faces";
 
 const SELF = "@kazimo:home";
+const everyone = () => true;
 
 const direct = (roomId: string, peer: string, lastActive: number): FaceRoom => ({
   roomId,
@@ -16,12 +17,12 @@ describe("faces", () => {
     const entries = faceEntries(
       [direct("!rui", "@rui", 10), direct("!maria", "@maria", 30), direct("!ines", "@ines", 20)],
       SELF,
-      new Set(),
+      everyone,
     );
     expect(entries.map((entry) => entry.userId)).toEqual(["@maria", "@ines", "@rui"]);
   });
 
-  test("the group room, the control room and removed contacts are not faces", () => {
+  test("the group room, the control room and people who may not reach the frame are not faces", () => {
     const entries = faceEntries(
       [
         direct("!rui", "@rui", 10),
@@ -30,13 +31,13 @@ describe("faces", () => {
         direct("!gone", "@gone", 60),
       ],
       SELF,
-      new Set(["@gone"]),
+      (userId) => userId !== "@gone",
     );
     expect(entries.map((entry) => entry.roomId)).toEqual(["!rui"]);
   });
 
   test("one face per person, through their liveliest room", () => {
-    const entries = faceEntries([direct("!old", "@rui", 5), direct("!new", "@rui", 9)], SELF, new Set());
+    const entries = faceEntries([direct("!old", "@rui", 5), direct("!new", "@rui", 9)], SELF, everyone);
     expect(entries).toEqual([{ userId: "@rui", roomId: "!new", lastActive: 9 }]);
   });
 

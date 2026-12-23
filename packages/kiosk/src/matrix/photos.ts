@@ -30,12 +30,19 @@ export async function photoFromEvent(client: MatrixClient, event: MatrixEvent): 
   };
 }
 
-export async function loadRecentPhotos(client: MatrixClient, room: Room, limit = 20): Promise<PhotoRef[]> {
+export async function loadRecentPhotos(
+  client: MatrixClient,
+  room: Room,
+  mayShow: (senderId: string) => boolean,
+  limit = 20,
+): Promise<PhotoRef[]> {
   await client.scrollback(room, 100).catch(() => room);
   const events = room.getLiveTimeline().getEvents();
   const photos: PhotoRef[] = [];
   for (const event of [...events].reverse()) {
     if (photos.length >= limit) break;
+    const sender = event.getSender();
+    if (!sender || !mayShow(sender)) continue;
     const photo = await photoFromEvent(client, event);
     if (photo) photos.push(photo);
   }

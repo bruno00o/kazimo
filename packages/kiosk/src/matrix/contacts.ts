@@ -132,10 +132,10 @@ export const tintWrites = (entries: readonly ContactStateEntry[]): TintWrite[] =
 export const contactSnapshot = (
   rooms: readonly FaceRoom[],
   selfId: string,
-  hidden: ReadonlySet<string>,
+  mayReach: (userId: string) => boolean,
   nameOf: (entry: FaceEntry) => string,
 ): Contact[] =>
-  faceEntries(rooms, selfId, hidden).map((entry) => ({
+  faceEntries(rooms, selfId, mayReach).map((entry) => ({
     userId: entry.userId,
     displayName: nameOf(entry),
     roomId: entry.roomId,

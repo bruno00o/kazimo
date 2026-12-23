@@ -18,13 +18,13 @@ export interface FaceEntry {
 export const faceEntries = (
   rooms: readonly FaceRoom[],
   selfId: string,
-  hidden: ReadonlySet<string>,
+  mayReach: (userId: string) => boolean,
 ): FaceEntry[] => {
   const byPeer = new Map<string, FaceEntry>();
   for (const room of rooms) {
     if (room.isControl || room.memberIds.length !== DIRECT_MEMBER_COUNT) continue;
     const peer = room.memberIds.find((memberId) => memberId !== selfId);
-    if (!peer || hidden.has(peer)) continue;
+    if (!peer || !mayReach(peer)) continue;
     const known = byPeer.get(peer);
     if (known && known.lastActive >= room.lastActive) continue;
     byPeer.set(peer, { userId: peer, roomId: room.roomId, lastActive: room.lastActive });

@@ -247,7 +247,7 @@ describe("contactSnapshot", () => {
     const contacts = contactSnapshot(
       [room("!control", true, [FRAME, MARIA], 90), room("!maria", false, [FRAME, MARIA], 10)],
       FRAME,
-      new Set(),
+      () => true,
       (entry) => `name of ${entry.userId}`,
     );
     expect(contacts).toEqual([{ userId: MARIA, displayName: `name of ${MARIA}`, roomId: "!maria" }]);
@@ -255,15 +255,20 @@ describe("contactSnapshot", () => {
 
   test("an admin known only through the control room is not a contact yet", () => {
     expect(
-      contactSnapshot([room("!control", true, [FRAME, MARIA], 90)], FRAME, new Set(), () => "x"),
+      contactSnapshot(
+        [room("!control", true, [FRAME, MARIA], 90)],
+        FRAME,
+        () => true,
+        () => "x",
+      ),
     ).toEqual([]);
   });
 
-  test("hidden people and group rooms are left out", () => {
+  test("people who may not reach the frame and group rooms are left out", () => {
     const contacts = contactSnapshot(
       [room("!maria", false, [FRAME, MARIA], 10), room("!group", false, [FRAME, MARIA, JOAO], 20)],
       FRAME,
-      new Set([MARIA]),
+      (userId) => userId !== MARIA,
       () => "x",
     );
     expect(contacts).toEqual([]);
