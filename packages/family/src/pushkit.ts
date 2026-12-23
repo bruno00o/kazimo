@@ -10,6 +10,7 @@ import type { ClientLike } from "@unomed/react-native-matrix-sdk";
 import { NativeModules, Platform } from "react-native";
 import { frameDirectRoom, putRoomState, roomStateContent } from "./frame";
 import type { PendingRingCalls } from "./pending-calls";
+import { isJoinedRoom } from "./rooms";
 
 type VoipPush = typeof import("react-native-voip-push-notification").default;
 type VoipCachedEvent = { name?: unknown; data?: unknown };
@@ -33,24 +34,31 @@ const voipPush = (): Promise<VoipPush | null> => {
   return pendingModule;
 };
 
+type TokenSource = Pick<VoipPush, "addEventListener" | "removeEventListener" | "registerVoipToken">;
+
+export const awaitVoipToken = (source: TokenSource, timeoutMs: number): Promise<string | null> =>
+  new Promise((resolve) => {
+    const finish = (token: string | null) => {
+      clearTimeout(timer);
+      source.removeEventListener("register");
+      resolve(token);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    source.addEventListener("register", (token) => {
+      if (isRingDeviceToken(token)) finish(token);
+    });
+    source.registerVoipToken();
+  });
+
+let pendingToken: Promise<string | null> | null = null;
+
 export const voipToken = async (): Promise<string | null> => {
   const module = await voipPush();
   if (!module) return null;
-  return new Promise<string | null>((resolve) => {
-    let settled = false;
-    const finish = (token: string | null) => {
-      if (settled) return;
-      settled = true;
-      module.removeEventListener("register");
-      resolve(token);
-    };
-    const timer = setTimeout(() => finish(null), TOKEN_TIMEOUT_MS);
-    module.addEventListener("register", (token) => {
-      clearTimeout(timer);
-      finish(isRingDeviceToken(token) ? token : null);
-    });
-    module.registerVoipToken();
+  pendingToken ??= awaitVoipToken(module, TOKEN_TIMEOUT_MS).finally(() => {
+    pendingToken = null;
   });
+  return pendingToken;
 };
 
 export const startVoipRings = async (pending: PendingRingCalls): Promise<() => void> => {
@@ -87,7 +95,7 @@ export const publishVoipToken = async (client: ClientLike, deviceId: string): Pr
   const token = await voipToken();
   if (!token) return;
   const roomId = await frameDirectRoom(client);
-  if (!roomId) return;
+  if (!roomId || !(await isJoinedRoom(client, roomId))) return;
   const stateKey = contactStateKeyOf(client.userId());
   const current = await roomStateContent(client, roomId, RING_EVENT_TYPE, stateKey).catch(() => null);
   const next = ringUpdate(current, deviceId, token, Date.now());

@@ -45,6 +45,7 @@ export const frameInfo = (withFrame: boolean): FrameInfo => ({
   loaded: true,
   userId: withFrame ? FRAME_USER_ID : null,
   roomId: withFrame ? FRAME_ROOM_ID : null,
+  roomJoined: withFrame,
   link: withFrame ? { frameUserId: FRAME_USER_ID, controlRoomId: `!control:${SERVER}` } : null,
   frameUserIds: withFrame ? [FRAME_USER_ID] : [],
   adminElsewhere: false,

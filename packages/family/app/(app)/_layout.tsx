@@ -19,13 +19,13 @@ const frameNameOf = async (client: ClientLike): Promise<string | null> => {
 
 function VoipTokenOnFrameRoom() {
   const { client, identity } = useSession();
-  const { roomId } = useFrame();
+  const { roomId, roomJoined } = useFrame();
   useEffect(() => {
-    if (!roomId || !identity.deviceId) return;
+    if (!roomId || !roomJoined || !identity.deviceId) return;
     void publishVoipToken(client, identity.deviceId).catch((error) =>
       console.error("voip token publish failed", error),
     );
-  }, [client, identity.deviceId, roomId]);
+  }, [client, identity.deviceId, roomId, roomJoined]);
   return null;
 }
 

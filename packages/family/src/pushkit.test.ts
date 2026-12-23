@@ -6,7 +6,7 @@ mock.module("react-native", () => ({
   TurboModuleRegistry: { get: () => null, getEnforcing: () => ({}) },
 }));
 
-const { ringUpdate, startVoipRings, voipToken } = await import("./pushkit");
+const { awaitVoipToken, ringUpdate, startVoipRings, voipToken } = await import("./pushkit");
 const { createPendingRingCalls } = await import("./pending-calls");
 
 const PHONE = "PHONE";
@@ -52,6 +52,39 @@ describe("ringUpdate", () => {
 describe("voipToken", () => {
   test("no token and no crash where pushkit does not exist", async () => {
     expect(await voipToken()).toBeNull();
+  });
+});
+
+describe("awaitVoipToken", () => {
+  const phone = (register: (announce: (token: string) => void) => void) => {
+    let listener: ((token: string) => void) | null = null;
+    return {
+      listening: () => listener !== null,
+      source: {
+        addEventListener: (_type: unknown, handler: unknown) => {
+          listener = handler as (token: string) => void;
+        },
+        removeEventListener: () => {
+          listener = null;
+        },
+        registerVoipToken: () => register((value) => listener?.(value)),
+      },
+    };
+  };
+
+  test("waits past the empty token ios announces before apns has answered", async () => {
+    const early = phone((announce) => {
+      announce("");
+      setTimeout(() => announce(token), 5);
+    });
+    expect(await awaitVoipToken(early.source, 1000)).toBe(token);
+    expect(early.listening()).toBe(false);
+  });
+
+  test("gives up when apns never answers", async () => {
+    const mute = phone((announce) => announce(""));
+    expect(await awaitVoipToken(mute.source, 10)).toBeNull();
+    expect(mute.listening()).toBe(false);
   });
 });
 

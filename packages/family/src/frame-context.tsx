@@ -2,11 +2,13 @@ import { type FrameContact, fallbackTint, type PersonTint } from "@kazimo/shared
 import type { ClientLike } from "@unomed/react-native-matrix-sdk";
 import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type FrameLink, frameAccess, frameContacts, frameDirectRoom, profileName } from "./frame";
+import { isJoinedRoom } from "./rooms";
 
 export type FrameInfo = {
   loaded: boolean;
   userId: string | null;
   roomId: string | null;
+  roomJoined: boolean;
   link: FrameLink | null;
   frameUserIds: string[];
   adminElsewhere: boolean;
@@ -24,6 +26,7 @@ const NO_FRAME: FrameInfo = {
   loaded: false,
   userId: null,
   roomId: null,
+  roomJoined: false,
   link: null,
   frameUserIds: [],
   adminElsewhere: false,
@@ -52,10 +55,12 @@ const loadFrame = async (client: ClientLike): Promise<FrameInfo> => {
     userId ? profileName(client, userId).catch(() => "") : Promise.resolve(""),
     access.link ? frameContacts(client, access.link.controlRoomId).catch(() => []) : Promise.resolve([]),
   ]);
+  const roomJoined = roomId ? await isJoinedRoom(client, roomId).catch(() => false) : false;
   return {
     loaded: true,
     userId,
     roomId,
+    roomJoined,
     link: access.link,
     frameUserIds: access.frameUserIds,
     adminElsewhere: access.adminElsewhere,

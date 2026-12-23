@@ -111,6 +111,11 @@ const scanDirectRoom = async (client: ClientLike, userId: string): Promise<strin
   return null;
 };
 
+export const isJoinedRoom = async (client: Pick<ClientLike, "getRoom">, roomId: string): Promise<boolean> => {
+  const { Membership } = await sdk();
+  return client.getRoom(roomId)?.membership() === Membership.Joined;
+};
+
 export const existingDirectRoom = async (client: ClientLike, userId: string): Promise<string | null> => {
   const room = client.getDmRoom(userId);
   if (room) {
