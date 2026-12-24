@@ -36,7 +36,23 @@ describe("createRateLimiter", () => {
     const limiter = createRateLimiter(1, RATE_WINDOW_MS, 2);
     expect(limiter.allow("one", 1000)).toBe(true);
     expect(limiter.allow("two", 1000)).toBe(true);
-    expect(limiter.allow("three", 1000)).toBe(false);
     expect(limiter.allow("three", 1000 + RATE_WINDOW_MS + 1)).toBe(true);
+  });
+
+  test("a flood of unknown keys never locks out a phone it has not seen", () => {
+    const limiter = createRateLimiter(1, RATE_WINDOW_MS, 2);
+    for (const key of ["one", "two", "three", "four"]) expect(limiter.allow(key, 1000)).toBe(true);
+    expect(limiter.allow("four", 1000)).toBe(false);
+    expect(limiter.allow("three", 1000)).toBe(false);
+    expect(limiter.allow("one", 1000)).toBe(true);
+  });
+
+  test("a released attempt does not count", () => {
+    const limiter = createRateLimiter(2);
+    expect(limiter.allow("lisboa", 1000)).toBe(true);
+    expect(limiter.allow("lisboa", 2000)).toBe(true);
+    limiter.release("lisboa", 2000);
+    expect(limiter.allow("lisboa", 3000)).toBe(true);
+    expect(limiter.allow("lisboa", 3000)).toBe(false);
   });
 });

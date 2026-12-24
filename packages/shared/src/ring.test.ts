@@ -6,6 +6,7 @@ import {
   parseRingRequest,
   RING_MAX_DEVICE_TOKENS,
   RING_PAYLOAD_VERSION,
+  readRingRequest,
   ringDeviceIsCurrent,
   ringDevicesOf,
   ringPushIsLive,
@@ -76,6 +77,17 @@ describe("parseRingRequest", () => {
         callee: { deviceTokens: Array.from({ length: RING_MAX_DEVICE_TOKENS + 1 }, () => deviceToken) },
       }),
     ).toBeNull();
+  });
+});
+
+describe("readRingRequest", () => {
+  test("names the field it refuses", () => {
+    expect(readRingRequest("ring").refused).toBe("body");
+    expect(readRingRequest({ ...valid, callee: null }).refused).toBe("callee.deviceTokens");
+    expect(readRingRequest({ ...valid, caller: null }).refused).toBe("caller.name");
+    expect(readRingRequest({ ...valid, roomId: "!nocolon" }).refused).toBe("roomId");
+    expect(readRingRequest({ ...valid, callId: "short" }).refused).toBe("callId");
+    expect(readRingRequest(valid)).toEqual({ request: valid, refused: null });
   });
 });
 
@@ -151,8 +163,10 @@ describe("device tokens and stale reasons", () => {
   });
 
   test("marks only the reasons that mean the token is dead", () => {
-    expect(ringTokenIsStale("BadDeviceToken")).toBe(true);
     expect(ringTokenIsStale("Unregistered")).toBe(true);
+    expect(ringTokenIsStale("ExpiredToken")).toBe(true);
+    expect(ringTokenIsStale("BadDeviceToken")).toBe(false);
+    expect(ringTokenIsStale("DeviceTokenNotForTopic")).toBe(false);
     expect(ringTokenIsStale("TooManyRequests")).toBe(false);
     expect(ringTokenIsStale(null)).toBe(false);
   });

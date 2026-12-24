@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { UNREACHABLE_REASON, UNREACHABLE_STATUS } from "./apns";
 import {
   createMessagePusher,
-  deliveryOf,
+  MAX_COLLAPSE_ID_LENGTH,
   MESSAGE_BODY,
   MESSAGE_TITLE,
   type MessagePushPayload,
@@ -42,35 +43,19 @@ describe("messagePayloadOf", () => {
 
 describe("messageHeaders", () => {
   test("sends an alert on the bare bundle topic, never the voip one", () => {
-    const headers = messageHeaders("jwt", "dev.kazimo.family", 1700086400);
+    const headers = messageHeaders("jwt", "dev.kazimo.family", 1700086400, "$anEvent");
     expect(headers["apns-topic"]).toBe("dev.kazimo.family");
     expect(headers["apns-push-type"]).toBe("alert");
     expect(headers["apns-priority"]).toBe("10");
     expect(headers["apns-expiration"]).toBe("1700086400");
     expect(headers.authorization).toBe("bearer jwt");
   });
-});
 
-describe("deliveryOf", () => {
-  test("keeps the pushkey next to its outcome", () => {
-    expect(deliveryOf(pushkey, 200, "")).toEqual({
-      pushkey,
-      ok: true,
-      status: 200,
-      reason: null,
-      stale: false,
-    });
-  });
-
-  test("flags the tokens apple says are gone for good", () => {
-    expect(deliveryOf(pushkey, 410, '{"reason":"Unregistered"}').stale).toBe(true);
-    expect(deliveryOf(pushkey, 400, '{"reason":"BadDeviceToken"}').stale).toBe(true);
-    expect(deliveryOf(pushkey, 400, '{"reason":"DeviceTokenNotForTopic"}').stale).toBe(true);
-  });
-
-  test("leaves a transient failure alone", () => {
-    expect(deliveryOf(pushkey, 429, '{"reason":"TooManyRequests"}').stale).toBe(false);
-    expect(deliveryOf(pushkey, 503, "").stale).toBe(false);
+  test("names the event so apple merges a message sent twice", () => {
+    const collapseIdOf = (eventId: string) =>
+      messageHeaders("jwt", "dev.kazimo.family", 1700086400, eventId)["apns-collapse-id"];
+    expect(collapseIdOf("$anEvent")).toBe("$anEvent");
+    expect(collapseIdOf(`$${"e".repeat(MAX_COLLAPSE_ID_LENGTH)}`)).toBeUndefined();
   });
 });
 
@@ -125,7 +110,8 @@ describe("createMessagePusher", () => {
       },
     });
     const deliveries = await pusher.push([pushkey], payload, 1700086400);
-    expect(deliveries[0]?.ok).toBe(false);
-    expect(deliveries[0]?.stale).toBe(false);
+    expect(deliveries).toEqual([
+      { pushkey, ok: false, status: UNREACHABLE_STATUS, reason: UNREACHABLE_REASON, stale: false },
+    ]);
   });
 });

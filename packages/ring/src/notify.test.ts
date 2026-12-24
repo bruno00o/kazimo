@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { outcomeOf } from "./apns";
 import { createRateLimiter } from "./limit";
+import { createLogGate } from "./log";
 import type { MessageDelivery, MessagePushPayload } from "./message";
 import {
   handleNotify,
+  MAX_NOTIFY_DEVICES,
   type MatrixErrorResponse,
   NOTIFY_PATH,
   type NotifyHandlerDeps,
@@ -28,10 +31,16 @@ const notification = (over: Record<string, unknown> = {}, devices: unknown[] = [
 const delivered = (keys: string[]): MessageDelivery[] =>
   keys.map((key) => ({ pushkey: key, ok: true, status: 200, reason: null, stale: false }));
 
+const refusedBy = (status: number, reason: string) => ({
+  push: async (pushkeys: readonly string[]) =>
+    pushkeys.map((key) => ({ pushkey: key, ...outcomeOf(status, JSON.stringify({ reason })) })),
+});
+
 const makeDeps = (over: Partial<NotifyHandlerDeps> = {}): NotifyHandlerDeps => ({
   appId,
   pusher: { push: async (pushkeys) => delivered([...pushkeys]) },
   limiter: createRateLimiter(10),
+  refusals: createLogGate(),
   lifetimeSeconds: 86_400,
   now: () => 1_700_000_000_000,
   onLog: () => {},
@@ -72,6 +81,14 @@ describe("parseNotifyRequest", () => {
     expect(parseNotifyRequest(notification({ devices: [{ pushkey }] }))).toBeNull();
     expect(parseNotifyRequest(notification({ devices: [{ app_id: appId }] }))).toBeNull();
     expect(parseNotifyRequest(notification({ devices: [{ app_id: "", pushkey }] }))).toBeNull();
+  });
+
+  test("refuses more devices than a homeserver ever sends at once", () => {
+    const devices = Array.from({ length: MAX_NOTIFY_DEVICES + 1 }, () => ({ app_id: appId, pushkey }));
+    expect(parseNotifyRequest(notification({ devices }))).toBeNull();
+    expect(parseNotifyRequest(notification({ devices: devices.slice(1) }))?.devices.length).toBe(
+      MAX_NOTIFY_DEVICES,
+    );
   });
 
   test("drops ids that are not matrix ids rather than trusting them", () => {
@@ -142,20 +159,73 @@ describe("handleNotify", () => {
   test("rejects a pushkey apple has retired so synapse forgets the pusher", async () => {
     const response = await handleNotify(
       notifyRequest(notification({}, [{ app_id: appId, pushkey }])),
+      makeDeps({ pusher: refusedBy(410, "Unregistered") }),
+    );
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as NotifyResponse).rejected).toEqual([pushkey]);
+  });
+
+  test("lets synapse retry instead of losing a message apple did not take", async () => {
+    for (const [status, reason] of [
+      [403, "InvalidProviderToken"],
+      [429, "TooManyRequests"],
+      [503, "ServiceUnavailable"],
+      [400, "BadDeviceToken"],
+      [400, "DeviceTokenNotForTopic"],
+    ] as const) {
+      const lines: string[] = [];
+      const response = await handleNotify(
+        notifyRequest(notification()),
+        makeDeps({ pusher: refusedBy(status, reason), onLog: (line) => lines.push(line) }),
+      );
+      expect(response.status).toBe(502);
+      expect(await response.json()).not.toHaveProperty("rejected");
+      expect(lines.join()).toContain(`apple answered ${status} ${reason}`);
+    }
+  });
+
+  test("never asks for a retry that would alert a phone twice", async () => {
+    const response = await handleNotify(
+      notifyRequest(
+        notification({}, [
+          { app_id: appId, pushkey },
+          { app_id: appId, pushkey: otherPushkey },
+        ]),
+      ),
       makeDeps({
         pusher: {
-          push: async (pushkeys) =>
-            [...pushkeys].map((key) => ({
-              pushkey: key,
-              ok: false,
-              status: 410,
-              reason: "Unregistered",
-              stale: true,
-            })),
+          push: async () => [
+            { pushkey, ...outcomeOf(200, "") },
+            { pushkey: otherPushkey, ...outcomeOf(503, "") },
+          ],
         },
       }),
     );
-    expect(((await response.json()) as NotifyResponse).rejected).toEqual([pushkey]);
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as NotifyResponse).rejected).toEqual([]);
+  });
+
+  test("a token apple refuses leaves nothing behind in the limiter", async () => {
+    const limiter = createRateLimiter(1);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const lines: string[] = [];
+      await handleNotify(
+        notifyRequest(notification()),
+        makeDeps({
+          limiter,
+          pusher: refusedBy(400, "BadDeviceToken"),
+          onLog: (line) => lines.push(line),
+        }),
+      );
+      expect(lines.join()).not.toContain("throttled");
+    }
+  });
+
+  test("an unknown sender cannot fill the journal with refusals", async () => {
+    const lines: string[] = [];
+    const deps = makeDeps({ onLog: (line) => lines.push(line) });
+    for (let attempt = 0; attempt < 50; attempt += 1) await handleNotify(notifyRequest({}), deps);
+    expect(lines.length).toBe(1);
   });
 
   test("rejects a pushkey that cannot be an apns device token", async () => {
@@ -223,12 +293,12 @@ describe("handleNotify", () => {
     expect(((await response.json()) as MatrixErrorResponse).errcode).toBe("M_UNKNOWN");
   });
 
-  test("throttles a flood on one device without ever rejecting it", async () => {
+  test("throttles a flood on one device without forgetting it or calling it delivered", async () => {
     const deps = makeDeps({ limiter: createRateLimiter(1) });
     expect((await handleNotify(notifyRequest(notification()), deps)).status).toBe(200);
     const second = await handleNotify(notifyRequest(notification()), deps);
-    expect(second.status).toBe(200);
-    expect(((await second.json()) as NotifyResponse).rejected).toEqual([]);
+    expect(second.status).toBe(502);
+    expect(await second.json()).not.toHaveProperty("rejected");
   });
 
   test("pushes once when the same device is listed twice", async () => {

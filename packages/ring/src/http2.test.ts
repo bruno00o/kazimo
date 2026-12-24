@@ -1,6 +1,17 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { createServer, type Http2Server } from "node:http2";
-import { transportFor } from "./apns";
+import {
+  createServer,
+  type Http2Server,
+  type Http2ServerRequest,
+  type Http2ServerResponse,
+} from "node:http2";
+import {
+  type AddressInfo,
+  connect as connectTcp,
+  createServer as createTcpServer,
+  type Socket,
+} from "node:net";
+import { deliver, transportFor } from "./apns";
 import { createHttp2Client } from "./http2";
 
 const started = new Promise<{ server: Http2Server; port: number; seen: Record<string, string>[] }>(
@@ -91,6 +102,133 @@ describe("createHttp2Client", () => {
     expect(
       client.send("http://localhost:1/3/device/alive", { method: "POST", headers: {}, body: "{}" }),
     ).rejects.toThrow();
+  });
+});
+
+const listening = (server: { listen: (port: number, done: () => void) => unknown }) =>
+  new Promise<void>((resolve) => {
+    server.listen(0, resolve);
+  });
+
+const portOf = (server: { address: () => unknown }): number => (server.address() as AddressInfo).port;
+
+type Answer = (request: Http2ServerRequest, response: Http2ServerResponse) => void;
+
+const appleBehindARouter = async (answer: Answer) => {
+  const apple = createServer((request, response) => {
+    request.resume();
+    request.on("end", () => answer(request, response));
+  });
+  await listening(apple);
+  const lines: { phoneSide: Socket; appleSide: Socket; cut: boolean }[] = [];
+  const router = createTcpServer((phoneSide) => {
+    const line = { phoneSide, appleSide: connectTcp(portOf(apple)), cut: false };
+    lines.push(line);
+    phoneSide.on("data", (chunk) => {
+      if (!line.cut) line.appleSide.write(chunk);
+    });
+    line.appleSide.on("data", (chunk) => {
+      if (!line.cut) phoneSide.write(chunk);
+    });
+    phoneSide.on("error", () => {});
+    line.appleSide.on("error", () => {});
+  });
+  await listening(router);
+  const origin = `http://127.0.0.1:${portOf(router)}`;
+  const client = createHttp2Client(origin);
+  return {
+    lines,
+    push: (path: string, timeoutMs: number) =>
+      deliver(client.send, `${origin}${path}`, { method: "POST", headers: {}, body: "{}" }, timeoutMs),
+    stop: () => {
+      client.close();
+      for (const line of lines) {
+        line.phoneSide.destroy();
+        line.appleSide.destroy();
+      }
+      router.close();
+      apple.close();
+    },
+  };
+};
+
+const accept: Answer = (_request, response) => {
+  response.writeHead(200);
+  response.end();
+};
+
+describe("a connection that dies", () => {
+  test("without a word, is left behind and the push goes through on a new one", async () => {
+    const { lines, push, stop } = await appleBehindARouter(accept);
+    expect((await push("/warm", 1000)).ok).toBe(true);
+    for (const line of lines) line.cut = true;
+    expect((await push("/ring", 100)).ok).toBe(true);
+    expect((await push("/next", 100)).ok).toBe(true);
+    expect(lines.length).toBe(2);
+    stop();
+  });
+
+  test("without a word, loses none of the pushes that were waiting on it", async () => {
+    const { lines, push, stop } = await appleBehindARouter(accept);
+    await push("/warm", 1000);
+    for (const line of lines) line.cut = true;
+    const waiting = await Promise.all(
+      [0, 10, 50, 90].map(async (delay) => {
+        await Bun.sleep(delay);
+        return push(`/ring-${delay}`, 100);
+      }),
+    );
+    expect(waiting.map((outcome) => outcome.ok)).toEqual([true, true, true, true]);
+    expect(lines.length).toBe(2);
+    stop();
+  });
+
+  test("with a reset in the middle of a push, is replaced at once", async () => {
+    const { lines, push, stop } = await appleBehindARouter(accept);
+    await push("/warm", 1000);
+    for (const line of lines) line.cut = true;
+    setTimeout(() => lines[0]?.phoneSide.resetAndDestroy(), 20);
+    const startedAt = performance.now();
+    expect((await push("/ring", 1000)).ok).toBe(true);
+    expect(performance.now() - startedAt).toBeLessThan(500);
+    stop();
+  });
+});
+
+describe("pushes that share a connection", () => {
+  test("a silent one does not cut its neighbour short", async () => {
+    const seen: string[] = [];
+    const { push, stop } = await appleBehindARouter((request, response) => {
+      seen.push(request.url);
+      if (request.url === "/silent") return;
+      setTimeout(() => accept(request, response), request.url === "/slow" ? 90 : 0);
+    });
+    await push("/warm", 1000);
+    const silent = push("/silent", 100);
+    await Bun.sleep(50);
+    expect((await push("/slow", 100)).ok).toBe(true);
+    expect((await silent).ok).toBe(false);
+    expect(seen.filter((path) => path === "/slow").length).toBe(1);
+    stop();
+  });
+
+  test("the first one goes alone, as apple refuses the others until it knows the sender", async () => {
+    let open = 0;
+    let trusted = false;
+    let early = 0;
+    const { lines, push, stop } = await appleBehindARouter((request, response) => {
+      open += 1;
+      if (!trusted && open > 1) early += 1;
+      setTimeout(() => {
+        trusted = true;
+        accept(request, response);
+      }, 20);
+    });
+    const outcomes = await Promise.all(["/a", "/b", "/c"].map((path) => push(path, 1000)));
+    expect(outcomes.map((outcome) => outcome.ok)).toEqual([true, true, true]);
+    expect(early).toBe(0);
+    expect(lines.length).toBe(1);
+    stop();
   });
 });
 

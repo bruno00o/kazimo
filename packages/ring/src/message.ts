@@ -1,18 +1,10 @@
-import { ringTokenIsStale } from "@kazimo/shared";
-import {
-  APNS_TIMEOUT_MS,
-  apnsUrl,
-  reasonOf,
-  type Transport,
-  transportFor,
-  UNREACHABLE_REASON,
-  UNREACHABLE_STATUS,
-} from "./apns";
+import { APNS_TIMEOUT_MS, apnsUrl, deliver, type Outcome, type Transport, transportFor } from "./apns";
 import type { JwtProvider } from "./jwt";
 
 export const MESSAGE_TITLE = "Kazimo";
 export const MESSAGE_BODY = "New message";
 export const MESSAGE_SOUND = "default";
+export const MAX_COLLAPSE_ID_LENGTH = 64;
 
 export interface MessageAlert {
   title: string;
@@ -45,28 +37,24 @@ export const messagePayloadOf = (
   event_id: eventId,
 });
 
-export const messageHeaders = (jwt: string, topic: string, expiresAt: number): Record<string, string> => ({
+export const messageHeaders = (
+  jwt: string,
+  topic: string,
+  expiresAt: number,
+  eventId: string,
+): Record<string, string> => ({
   authorization: `bearer ${jwt}`,
   "apns-topic": topic,
   "apns-push-type": "alert",
   "apns-priority": "10",
   "apns-expiration": String(expiresAt),
+  ...(eventId.length <= MAX_COLLAPSE_ID_LENGTH ? { "apns-collapse-id": eventId } : {}),
   "content-type": "application/json",
 });
 
-export interface MessageDelivery {
+export interface MessageDelivery extends Outcome {
   pushkey: string;
-  ok: boolean;
-  status: number;
-  reason: string | null;
-  stale: boolean;
 }
-
-export const deliveryOf = (pushkey: string, status: number, body: string): MessageDelivery => {
-  const ok = status === 200;
-  const reason = ok ? null : reasonOf(body);
-  return { pushkey, ok, status, reason, stale: ringTokenIsStale(reason) };
-};
 
 export interface MessagePusherOptions {
   host: string;
@@ -90,28 +78,18 @@ export const createMessagePusher = (options: MessagePusherOptions): MessagePushe
   return {
     push: async (pushkeys, payload, expiresAt) => {
       const jwt = await options.jwt.token();
-      const headers = messageHeaders(jwt, options.topic, expiresAt);
+      const headers = messageHeaders(jwt, options.topic, expiresAt, payload.event_id);
       const body = JSON.stringify(payload);
       return Promise.all(
-        pushkeys.map(async (pushkey) => {
-          try {
-            const response = await transport(apnsUrl(options.host, pushkey), {
-              method: "POST",
-              headers,
-              body,
-              signal: AbortSignal.timeout(timeoutMs),
-            });
-            return deliveryOf(pushkey, response.status, await response.text());
-          } catch {
-            return {
-              pushkey,
-              ok: false,
-              status: UNREACHABLE_STATUS,
-              reason: UNREACHABLE_REASON,
-              stale: false,
-            } satisfies MessageDelivery;
-          }
-        }),
+        pushkeys.map(async (pushkey) => ({
+          pushkey,
+          ...(await deliver(
+            transport,
+            apnsUrl(options.host, pushkey),
+            { method: "POST", headers, body },
+            timeoutMs,
+          )),
+        })),
       );
     },
   };

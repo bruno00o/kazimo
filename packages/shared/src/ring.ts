@@ -40,11 +40,14 @@ export interface RingResponse {
 
 export type RingErrorCode = "unauthorized" | "invalid_request" | "rate_limited" | "push_unavailable";
 
+export type RingRequestField = "body" | "callee.deviceTokens" | "caller.name" | "roomId" | "callId";
+
 export interface RingErrorResponse {
   error: RingErrorCode;
+  field?: RingRequestField;
 }
 
-export const RING_STALE_REASONS = ["BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic"] as const;
+export const RING_STALE_REASONS = ["Unregistered", "ExpiredToken"] as const;
 
 export const ringTokenIsStale = (reason: string | null): boolean =>
   reason !== null && (RING_STALE_REASONS as readonly string[]).includes(reason);
@@ -58,21 +61,37 @@ const isCallId = (value: unknown): value is string =>
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-export const parseRingRequest = (value: unknown): RingRequest | null => {
-  if (!isRecord(value)) return null;
-  const { callee, caller, roomId, callId } = value;
-  if (!isRecord(callee) || !isRecord(caller)) return null;
-  if (!isRoomId(roomId) || !isCallId(callId)) return null;
-  const name = caller.name;
-  if (typeof name !== "string") return null;
-  const callerName = name.trim();
-  if (callerName.length === 0 || callerName.length > RING_MAX_CALLER_NAME_LENGTH) return null;
-  const deviceTokens = callee.deviceTokens;
-  if (!Array.isArray(deviceTokens)) return null;
-  if (deviceTokens.length === 0 || deviceTokens.length > RING_MAX_DEVICE_TOKENS) return null;
-  if (!deviceTokens.every(isRingDeviceToken)) return null;
-  return { callee: { deviceTokens }, caller: { name: callerName }, roomId, callId };
+const isDeviceTokenList = (value: unknown): value is string[] =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.length <= RING_MAX_DEVICE_TOKENS &&
+  value.every(isRingDeviceToken);
+
+const callerNameOf = (caller: unknown): string | null => {
+  if (!isRecord(caller) || typeof caller.name !== "string") return null;
+  const name = caller.name.trim();
+  return name.length > 0 && name.length <= RING_MAX_CALLER_NAME_LENGTH ? name : null;
 };
+
+export type RingRequestReading =
+  | { request: RingRequest; refused: null }
+  | { request: null; refused: RingRequestField };
+
+const refusedAt = (refused: RingRequestField): RingRequestReading => ({ request: null, refused });
+
+export const readRingRequest = (value: unknown): RingRequestReading => {
+  if (!isRecord(value)) return refusedAt("body");
+  const { callee, caller, roomId, callId } = value;
+  const deviceTokens = isRecord(callee) ? callee.deviceTokens : null;
+  if (!isDeviceTokenList(deviceTokens)) return refusedAt("callee.deviceTokens");
+  const name = callerNameOf(caller);
+  if (name === null) return refusedAt("caller.name");
+  if (!isRoomId(roomId)) return refusedAt("roomId");
+  if (!isCallId(callId)) return refusedAt("callId");
+  return { request: { callee: { deviceTokens }, caller: { name }, roomId, callId }, refused: null };
+};
+
+export const parseRingRequest = (value: unknown): RingRequest | null => readRingRequest(value).request;
 
 const MILLISECONDS_PER_SECOND = 1000;
 
