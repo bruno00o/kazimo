@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  CALLING_MOTIF,
   CONNECTED_MOTIF,
   ENDED_MOTIF,
   HARMONICS,
@@ -59,7 +60,8 @@ describe("sound levels", () => {
 
   test("every motif crests under -6 dBFS, including two rings back to back", () => {
     const ringTwice = [...RING_MOTIF, ...RING_MOTIF.map((n) => ({ ...n, delayS: n.delayS + RING_PERIOD_S }))];
-    for (const motif of [ringTwice, CONNECTED_MOTIF, ENDED_MOTIF, MESSAGE_MOTIF, WAKE_MOTIF, THINK_MOTIF]) {
+    const motifs = [CALLING_MOTIF, CONNECTED_MOTIF, ENDED_MOTIF, MESSAGE_MOTIF, WAKE_MOTIF, THINK_MOTIF];
+    for (const motif of [ringTwice, ...motifs]) {
       expect(crestOf(motif)).toBeLessThan(CREST_LIMIT);
     }
   });

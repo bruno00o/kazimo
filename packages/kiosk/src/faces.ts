@@ -1,4 +1,4 @@
-import type { ActivitySummary } from "@kazimo/shared";
+import type { ActivitySummary, KioskState, Person } from "@kazimo/shared";
 
 const DIRECT_MEMBER_COUNT = 2;
 
@@ -55,3 +55,25 @@ export const faceMarker = (activity: ActivitySummary | undefined, userId: string
 
 export const faceName = (chosenName: string | undefined, matrixName: string): string =>
   chosenName ?? (matrixName.trim().split(/\s+/)[0] || matrixName);
+
+export const withAvatar = (state: KioskState, userId: string, avatarUrl: string): KioskState => {
+  const pictured = (person: Person): Person =>
+    person.userId === userId && person.avatarUrl !== avatarUrl ? { ...person, avatarUrl } : person;
+  switch (state.kind) {
+    case "incoming-call":
+    case "in-call": {
+      const caller = pictured(state.caller);
+      return caller === state.caller ? state : { ...state, caller };
+    }
+    case "message": {
+      const from = pictured(state.from);
+      return from === state.from ? state : { ...state, from };
+    }
+    case "faces": {
+      const people = state.people.map(pictured);
+      return people.every((person, index) => person === state.people[index]) ? state : { ...state, people };
+    }
+    default:
+      return state;
+  }
+};

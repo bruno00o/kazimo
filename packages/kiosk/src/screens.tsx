@@ -266,24 +266,16 @@ export function FacesScreen({
 
 const MESSAGE_TEXT_STEPS = ["8vh", "7.5vh", "7vh", "6.5vh", "6vh", tokens.type.floor];
 
-const sentencesOf = (text: string): string[] => text.match(/[^.?!]+[.?!]*\s*/g) ?? [text];
-
 function FittedText({ text, lines, className }: { text: string; lines: number; className: string }) {
   const [step, setStep] = useState(0);
-  const [kept, setKept] = useState(() => sentencesOf(text).length);
   const ref = useRef<HTMLDivElement>(null);
-  const sentences = sentencesOf(text);
-
-  useLayoutEffect(() => {
-    setStep(0);
-    setKept(sentencesOf(text).length);
-  }, [text]);
 
   useLayoutEffect(() => {
     const element = ref.current;
-    if (!element || element.scrollHeight <= element.clientHeight + 1) return;
-    if (step < MESSAGE_TEXT_STEPS.length - 1) setStep(step + 1);
-    else if (kept > 1) setKept(kept - 1);
+    if (!element || step >= MESSAGE_TEXT_STEPS.length - 1) return;
+    const hidden = element.scrollHeight - element.clientHeight;
+    const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
+    if (hidden > lineHeight / 2) setStep(step + 1);
   });
 
   const style = {
@@ -292,13 +284,13 @@ function FittedText({ text, lines, className }: { text: string; lines: number; c
   } as CSSProperties;
   return (
     <div ref={ref} className={className} style={style}>
-      {sentences.slice(0, kept).join("").trim()}
+      {text.trim()}
     </div>
   );
 }
 
 const TEXT_LINES_WITH_PHOTO = 2;
-const TEXT_LINES_ALONE = 3;
+const TEXT_LINES_ALONE = 5;
 
 export function MessageScreen({
   from,
@@ -325,7 +317,9 @@ export function MessageScreen({
             <PersonDisc person={from} className="disc-sender" />
             <div className="sender">{boundName(from.displayName)}</div>
           </div>
-          {words && <FittedText text={words} lines={TEXT_LINES_WITH_PHOTO} className="message-text" />}
+          {words && (
+            <FittedText key={words} text={words} lines={TEXT_LINES_WITH_PHOTO} className="message-text" />
+          )}
         </div>
       </div>
     );
@@ -336,7 +330,7 @@ export function MessageScreen({
         <PersonDisc person={from} className="disc-message" />
         <div className="name">{boundName(from.displayName)}</div>
       </div>
-      {text && <FittedText text={text} lines={TEXT_LINES_ALONE} className="message-text" />}
+      {text && <FittedText key={text} text={text} lines={TEXT_LINES_ALONE} className="message-text" />}
     </div>
   );
 }

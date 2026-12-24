@@ -9,16 +9,23 @@ export interface EncryptedFile {
   v: string;
 }
 
+const DOWNLOAD_TIMEOUT_MS = 60_000;
+
 const cache = new Map<string, string>();
 
 async function fetchAuthed(client: MatrixClient, mxcUrl: string): Promise<ArrayBuffer | null> {
   const http = client.mxcUrlToHttp(mxcUrl, undefined, undefined, undefined, false, true, true);
   if (!http) return null;
-  const res = await fetch(http, {
-    headers: { Authorization: `Bearer ${client.getAccessToken()}` },
-  });
-  if (!res.ok) return null;
-  return res.arrayBuffer();
+  try {
+    const res = await fetch(http, {
+      headers: { Authorization: `Bearer ${client.getAccessToken()}` },
+      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+    });
+    return res.ok ? await res.arrayBuffer() : null;
+  } catch (error) {
+    console.warn(`media download failed: ${error}`);
+    return null;
+  }
 }
 
 export async function plainMediaUrl(client: MatrixClient, mxcUrl: string): Promise<string | null> {

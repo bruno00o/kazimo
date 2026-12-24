@@ -6,6 +6,7 @@ import { type CallIntent, RTC_MEMBER_TYPES } from "./call";
 export const RING_TIMEOUT_MS = 90_000;
 export const ANSWER_MARGIN_MS = 5000;
 export const REMOTE_GONE_MS = 20_000;
+export const CALLEE_GONE_MS = 2000;
 export const OWN_JOIN_MS = 45_000;
 export const OWN_GONE_MS = 30_000;
 export const CALL_WATCH_TICK_MS = 1000;
@@ -18,6 +19,7 @@ export interface RtcMembership {
   sender: string;
   joined: boolean;
   expiresAt: number;
+  ageMs: number;
 }
 
 const numberOr = (value: unknown, fallback: number): number => (typeof value === "number" ? value : fallback);
@@ -33,6 +35,7 @@ const membershipOf = (event: MatrixEvent, expiresAt: number): RtcMembership => (
   sender: event.getSender() ?? "",
   joined: isJoinContent(event.getContent()),
   expiresAt,
+  ageMs: event.getLocalAge(),
 });
 
 export const rtcMembershipsOf = (
@@ -49,6 +52,9 @@ export const rtcMembershipsOf = (
 export const isActiveMembership = (membership: RtcMembership, wallClock: number): boolean =>
   membership.joined && membership.expiresAt > wallClock;
 
+export const isRinging = (membership: RtcMembership, wallClock: number): boolean =>
+  isActiveMembership(membership, wallClock) && membership.ageMs < RING_TIMEOUT_MS;
+
 export interface CallPresence {
   own: boolean;
   remote: boolean;
@@ -60,9 +66,11 @@ export const callPresence = (
   staleIds: ReadonlySet<string>,
   wallClock: number,
 ): CallPresence => {
-  const active = memberships.filter((membership) => isActiveMembership(membership, wallClock));
+  const active = memberships.filter(
+    (membership) => isActiveMembership(membership, wallClock) && !staleIds.has(membership.eventId),
+  );
   return {
-    own: active.some(({ sender, eventId }) => sender === selfId && !staleIds.has(eventId)),
+    own: active.some(({ sender }) => sender === selfId),
     remote: active.some(({ sender }) => sender !== selfId),
   };
 };
@@ -80,12 +88,15 @@ export const initialDeadlines = (intent: CallIntent, now: number): CallDeadlines
 });
 
 export const nextDeadlines = (
+  intent: CallIntent,
   deadlines: CallDeadlines,
   presence: CallPresence,
   now: number,
 ): CallDeadlines => ({
   own: presence.own ? null : (deadlines.own ?? now + OWN_GONE_MS),
-  remote: presence.remote ? null : (deadlines.remote ?? now + REMOTE_GONE_MS),
+  remote: presence.remote
+    ? null
+    : (deadlines.remote ?? now + (intent === "start_call_dm" ? CALLEE_GONE_MS : REMOTE_GONE_MS)),
 });
 
 export const missingSide = (deadlines: CallDeadlines, now: number): MissingSide | null => {
@@ -96,6 +107,7 @@ export const missingSide = (deadlines: CallDeadlines, now: number): MissingSide 
 
 export interface CallWatch {
   start: (intent: CallIntent, presence: () => CallPresence) => void;
+  look: () => void;
   stop: () => void;
 }
 
@@ -105,23 +117,28 @@ export const createCallWatch = (
   hangUp: (missing: MissingSide) => void,
 ): CallWatch => {
   let cancel: (() => void) | null = null;
+  let look: (() => void) | null = null;
   const stop = () => {
     cancel?.();
     cancel = null;
+    look = null;
   };
   return {
     start: (intent, presence) => {
       stop();
       let deadlines = initialDeadlines(intent, clock());
       const tick = () => {
+        cancel?.();
         const now = clock();
-        deadlines = nextDeadlines(deadlines, presence(), now);
+        deadlines = nextDeadlines(intent, deadlines, presence(), now);
         const missing = missingSide(deadlines, now);
         cancel = missing ? null : schedule(tick, CALL_WATCH_TICK_MS);
         if (missing) hangUp(missing);
       };
+      look = tick;
       cancel = schedule(tick, CALL_WATCH_TICK_MS);
     },
+    look: () => look?.(),
     stop,
   };
 };

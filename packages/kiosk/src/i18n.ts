@@ -3,6 +3,7 @@ export interface Strings {
   incomingCall: string;
   degradedTitle: string;
   pairingPrompt: string;
+  unshowable: string;
   dialAnswer: string;
   dialDecline: string;
   dialHangUp: string;
@@ -19,6 +20,7 @@ const en: Strings = {
   incomingCall: "is calling",
   degradedTitle: "I can't connect right now.",
   pairingPrompt: "Scan this code with the Kazimo app",
+  unshowable: "sent something I can't show.",
   dialAnswer: "Answer",
   dialDecline: "Decline",
   dialHangUp: "Hang up",
@@ -35,6 +37,7 @@ const fr: Strings = {
   incomingCall: "t'appelle",
   degradedTitle: "Je n'arrive pas à me connecter.",
   pairingPrompt: "Scanne ce code avec l'application Kazimo",
+  unshowable: "a envoyé quelque chose que je ne sais pas montrer.",
   dialAnswer: "Décrocher",
   dialDecline: "Refuser",
   dialHangUp: "Raccrocher",
@@ -51,6 +54,7 @@ const ptPT: Strings = {
   incomingCall: "está a ligar",
   degradedTitle: "Não consigo ligar-me.",
   pairingPrompt: "Digitaliza este código com a aplicação Kazimo",
+  unshowable: "enviou algo que não consigo mostrar.",
   dialAnswer: "Atender",
   dialDecline: "Recusar",
   dialHangUp: "Desligar",
@@ -67,6 +71,7 @@ const es: Strings = {
   incomingCall: "te está llamando",
   degradedTitle: "No consigo conectarme.",
   pairingPrompt: "Escanea este código con la aplicación Kazimo",
+  unshowable: "ha enviado algo que no puedo mostrar.",
   dialAnswer: "Contestar",
   dialDecline: "Rechazar",
   dialHangUp: "Colgar",

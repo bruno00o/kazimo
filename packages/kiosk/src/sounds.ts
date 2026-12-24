@@ -1,6 +1,7 @@
 const C4 = 261.63;
 const E4 = 329.63;
 const G4 = 392;
+const A4 = 440;
 const C5 = 523.25;
 const D5 = 587.33;
 const E5 = 659.25;
@@ -15,6 +16,7 @@ const RING_INTERVAL_MS = 2600;
 const RING_CUT_S = 0.05;
 const RING_RELEASE_MS = 200;
 const THINK_INTERVAL_MS = 1300;
+const CALLING_INTERVAL_MS = 4000;
 
 export const HARMONICS: ReadonlyArray<readonly [number, number]> = [
   [1, 1],
@@ -40,6 +42,10 @@ export const RING_MOTIF: readonly Note[] = [
   note(G4, 0, 1.4, 0.1 * RING_BOOST),
   note(C5, 0.4, 1.6, 0.1 * RING_BOOST),
 ];
+export const CALLING_MOTIF: readonly Note[] = [
+  note(A4, 0, 0.9, 0.06 * EARCON_BOOST),
+  note(A4, 0.7, 1.1, 0.06 * EARCON_BOOST),
+];
 export const CONNECTED_MOTIF: readonly Note[] = [
   note(C5, 0, 0.5, 0.08 * EARCON_BOOST),
   note(E5, 0.16, 0.7, 0.08 * EARCON_BOOST),
@@ -62,6 +68,7 @@ let context: AudioContext | null = null;
 let ringTimer: ReturnType<typeof setInterval> | null = null;
 let ringBus: GainNode | null = null;
 let thinkTimer: ReturnType<typeof setInterval> | null = null;
+let callingTimer: ReturnType<typeof setInterval> | null = null;
 
 const audio = (): AudioContext => {
   context ??= new AudioContext();
@@ -133,4 +140,18 @@ export const stopThinking = () => {
   if (!thinkTimer) return;
   clearInterval(thinkTimer);
   thinkTimer = null;
+};
+
+const callingMotif = () => playMotif(CALLING_MOTIF);
+
+export const startCalling = () => {
+  if (callingTimer) return;
+  callingTimer = setInterval(callingMotif, CALLING_INTERVAL_MS);
+  callingMotif();
+};
+
+export const stopCalling = () => {
+  if (!callingTimer) return;
+  clearInterval(callingTimer);
+  callingTimer = null;
 };

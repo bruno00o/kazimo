@@ -915,6 +915,11 @@
   animation: layer-fade-in calc(var(--kz-fade-inMs) * 1ms) ease both;
 }
 
+#call-container iframe.call-waiting {
+  animation: none;
+  opacity: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sun-sink {
     transition: none;

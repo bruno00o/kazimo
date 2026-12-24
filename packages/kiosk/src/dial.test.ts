@@ -9,7 +9,7 @@ import {
   type PersonTint,
   tonesOf,
 } from "@kazimo/shared";
-import { type DialContext, dialIntentFor, dialLabelsFor } from "./dial";
+import { type DialContext, dialIntentFor, dialLabelsFor, PRESS_GRACE_MS } from "./dial";
 import { type Strings, stringsFor } from "./i18n";
 
 const WHEEL_UP: DialEvent = { t: "wheel", d: 1 };
@@ -23,6 +23,7 @@ const at = (mode: KioskState["kind"], extra: Partial<DialContext> = {}): DialCon
   unread: 0,
   hasFaces: true,
   voicePlaying: false,
+  shownForMs: 60_000,
   ...extra,
 });
 
@@ -112,13 +113,34 @@ describe("unread walk", () => {
   });
 });
 
+describe("a message that has just arrived", () => {
+  test("green waits until it could be seen before going to the next one", () => {
+    const early = { unread: 1, shownForMs: PRESS_GRACE_MS - 1 };
+    expect(dialIntentFor(GREEN, at("message", early))).toEqual({ kind: "none" });
+    expect(dialIntentFor(MAGENTA, at("message", early))).toEqual({ kind: "back-to-idle" });
+  });
+});
+
 describe("call states keep their buttons", () => {
   test("ringing: green answers, magenta declines", () => {
     expect(dialIntentFor(GREEN, at("incoming-call", { unread: 3 }))).toEqual({ kind: "answer" });
     expect(dialIntentFor(MAGENTA, at("incoming-call"))).toEqual({ kind: "decline" });
   });
 
-  test("in a call: magenta hangs up, green does nothing", () => {
+  test("magenta pressed as the call arrives was meant for the screen before", () => {
+    const early = { shownForMs: PRESS_GRACE_MS - 1 };
+    expect(dialIntentFor(MAGENTA, at("incoming-call", early))).toEqual({ kind: "none" });
+    expect(dialIntentFor(MAGENTA, at("incoming-call", { ...early, voicePlaying: true }))).toEqual({
+      kind: "stop-voice",
+    });
+    expect(dialIntentFor(GREEN, at("incoming-call", early))).toEqual({ kind: "answer" });
+    expect(dialIntentFor(MAGENTA, at("incoming-call", { shownForMs: PRESS_GRACE_MS }))).toEqual({
+      kind: "decline",
+    });
+  });
+
+  test("in a call: magenta hangs up, even at once, green does nothing", () => {
+    expect(dialIntentFor(MAGENTA, at("in-call", { shownForMs: 0 }))).toEqual({ kind: "hang-up" });
     expect(dialIntentFor(MAGENTA, at("in-call"))).toEqual({ kind: "hang-up" });
     expect(dialIntentFor(GREEN, at("in-call", { unread: 3 }))).toEqual({ kind: "none" });
   });

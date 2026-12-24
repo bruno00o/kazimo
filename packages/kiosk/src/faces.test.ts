@@ -1,6 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import type { KioskState, Person } from "@kazimo/shared";
 import { emptyActivity, withMissed, withUnread } from "./activity";
-import { type FaceRoom, faceEntries, faceMarker, faceMarkers, faceName, focusAfter } from "./faces";
+import {
+  type FaceRoom,
+  faceEntries,
+  faceMarker,
+  faceMarkers,
+  faceName,
+  focusAfter,
+  withAvatar,
+} from "./faces";
 
 const SELF = "@kazimo:home";
 const everyone = () => true;
@@ -78,5 +87,49 @@ describe("faces", () => {
     expect(faceName("Tia Rosa", "Rosa Maria Silva")).toBe("Tia Rosa");
     expect(faceName(undefined, "Rui Silva")).toBe("Rui");
     expect(faceName(undefined, "@rui:home")).toBe("@rui:home");
+  });
+});
+
+describe("a picture that arrives after its person", () => {
+  const person = (userId: string): Person => ({
+    userId,
+    displayName: userId,
+    avatarUrl: null,
+    tint: "ambar",
+  });
+  const maria = person("@maria");
+  const pictured = { ...maria, avatarUrl: "blob:maria" };
+
+  test("reaches every screen that shows that person", () => {
+    const shows: [KioskState, KioskState][] = [
+      [
+        { kind: "incoming-call", caller: maria },
+        { kind: "incoming-call", caller: pictured },
+      ],
+      [
+        { kind: "in-call", caller: maria },
+        { kind: "in-call", caller: pictured },
+      ],
+      [
+        { kind: "message", from: maria, text: "hello" },
+        { kind: "message", from: pictured, text: "hello" },
+      ],
+      [
+        { kind: "faces", people: [person("@rui"), maria], focused: 1 },
+        { kind: "faces", people: [person("@rui"), pictured], focused: 1 },
+      ],
+    ];
+    for (const [before, after] of shows) expect(withAvatar(before, "@maria", "blob:maria")).toEqual(after);
+  });
+
+  test("leaves the other screens as they are", () => {
+    const others: KioskState[] = [
+      { kind: "idle", photo: null },
+      { kind: "degraded" },
+      { kind: "in-call", caller: person("@rui") },
+      { kind: "message", from: pictured },
+      { kind: "faces", people: [person("@rui")], focused: 0 },
+    ];
+    for (const state of others) expect(withAvatar(state, "@maria", "blob:maria")).toBe(state);
   });
 });

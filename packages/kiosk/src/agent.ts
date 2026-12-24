@@ -72,6 +72,7 @@ export interface AgentHandle {
   sendContacts: (contacts: Contact[]) => void;
   sendRingDevices: (devices: RingDevices) => void;
   sendCallPlaced: (roomId: string) => void;
+  sendCallAnswered: () => void;
   sendAnnounce: (announcement: Announcement) => void;
   sendHistory: (id: number, messages: HistoryMessage[]) => void;
   sendPhotosResult: (id: number, result: PhotosResult) => void;
@@ -183,6 +184,9 @@ export function startAgent(callbacks: AgentCallbacks): AgentHandle {
     },
     sendCallPlaced(roomId) {
       link.send({ type: "call-placed", roomId });
+    },
+    sendCallAnswered() {
+      link.send({ type: "call-state", active: true, answered: true });
     },
     sendAnnounce(announcement) {
       link.send({ type: "announce", announcement });

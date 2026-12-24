@@ -29,6 +29,7 @@ export {
   SETTINGS_STATE_KEY,
   tintOfContent,
 } from "./control";
+export { controlAdminsOf, type RoomAuthority, roomCreatorsOf } from "./control-admins";
 export {
   DIAL_BAUD_RATE,
   DIAL_BUTTON_KINDS,

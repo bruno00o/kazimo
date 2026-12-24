@@ -29,6 +29,8 @@ const ACK_ACTIONS = ["io.element.device_mute", "io.element.tile_layout", "io.ele
 
 const CLOSE_AFTER_HANGUP_CEILING_MS = 3000;
 
+export const WAITING_CLASS = "call-waiting";
+
 export const RTC_MEMBER_TYPES = new Set([
   "org.matrix.msc3401.call.member",
   "m.rtc.member",
@@ -63,7 +65,7 @@ export class CallHost {
   }
 
   get active(): boolean {
-    return this.api !== null;
+    return this.iframe !== null;
   }
 
   mount(
@@ -78,9 +80,10 @@ export class CallHost {
     const iframe = document.createElement("iframe");
     iframe.allow = "camera; microphone; autoplay; display-capture; clipboard-write;";
     iframe.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0;";
+    iframe.className = intent === "start_call_dm" ? WAITING_CLASS : "";
     iframe.src = this.callUrl(roomId, intent);
-    container.appendChild(iframe);
     this.iframe = iframe;
+    container.appendChild(iframe);
 
     const widget = new Widget({
       id: "kazimo-call",
@@ -162,8 +165,15 @@ export class CallHost {
     this.teardown.push(() => this.client.removeListener(RoomStateEvent.Events, onOwnMembership));
   }
 
+  reveal(): void {
+    if (this.iframe) this.iframe.className = "";
+  }
+
   hangup(): Promise<void> {
-    if (!this.api) return Promise.resolve();
+    if (!this.api) {
+      this.unmount();
+      return Promise.resolve();
+    }
     this.leaving ??= this.leave(this.api);
     return this.leaving;
   }
@@ -181,13 +191,14 @@ export class CallHost {
   }
 
   private unmount(): void {
-    for (const cleanup of this.teardown) cleanup();
-    this.teardown = [];
-    this.api?.stop();
-    this.iframe?.remove();
+    const { iframe, api, teardown } = this;
     this.iframe = null;
     this.api = null;
+    this.teardown = [];
     this.leaving = null;
+    iframe?.remove();
+    for (const cleanup of teardown) cleanup();
+    api?.stop();
   }
 
   private async purgeOrphanedLeaves(roomId: string): Promise<void> {
@@ -220,8 +231,10 @@ export class CallHost {
       hideScreensharing: "true",
       confineToRoom: "true",
       perParticipantE2EE: String(encrypted),
+      waitForCallPickup: "false",
       lang: this.config.lang,
     });
+    if (intent === "start_call_dm") params.set("autoLeave", "false");
     return `/call/index.html?${params.toString()}`;
   }
 }

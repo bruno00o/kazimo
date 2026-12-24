@@ -119,6 +119,7 @@ export function KioskStateProvider({ children }: { children: ReactNode }) {
       reportContacts: (contacts) => agent?.sendContacts(contacts),
       reportRingDevices: (devices) => agent?.sendRingDevices(devices),
       reportCallPlaced: (roomId) => agent?.sendCallPlaced(roomId),
+      reportCallAnswered: () => agent?.sendCallAnswered(),
       reportPaired: setPaired,
       reportDialLabels: (labels) => agent?.sendDialLabels(labels),
       reportDialScreen: (on) => agent?.sendDialScreen(on),

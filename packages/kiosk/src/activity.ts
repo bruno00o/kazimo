@@ -6,7 +6,7 @@ import {
   type UnreadItem,
 } from "@kazimo/shared";
 
-const MAX_UNREAD = 20;
+export const MAX_UNREAD = 100;
 const MAX_MISSED = 10;
 
 export const emptyActivity = (): ActivitySummary => ({ unread: [], missed: [], ringing: null });
@@ -29,11 +29,6 @@ export const withRinging = (activity: ActivitySummary, from: string | null): Act
 export const withoutMissedFrom = (activity: ActivitySummary, userId: string): ActivitySummary => ({
   ...activity,
   missed: activity.missed.filter((call) => call.userId !== userId),
-});
-
-export const withoutUnreadFrom = (activity: ActivitySummary, userId: string): ActivitySummary => ({
-  ...activity,
-  unread: activity.unread.filter((item) => item.userId !== userId),
 });
 
 export const withoutUnreadItem = (activity: ActivitySummary, item: UnreadItem): ActivitySummary => ({

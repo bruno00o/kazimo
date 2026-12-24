@@ -2,11 +2,12 @@ import { describe, expect, test } from "bun:test";
 import type { Schedule } from "../idle";
 import type { CallIntent } from "./call";
 import {
-  ANSWER_MARGIN_MS,
+  CALLEE_GONE_MS,
   type CallPresence,
   callPresence,
   createCallWatch,
   isJoinContent,
+  isRinging,
   type MissingSide,
   membershipExpiry,
   OWN_GONE_MS,
@@ -85,21 +86,44 @@ describe("call watch, remote side", () => {
     expect(call.ended).toEqual([]);
   });
 
-  test("an outgoing call leaves the whole ring time to answer", () => {
+  test("an outgoing call leaves 95 s to answer, the only limit since Element Call has none", () => {
     const call = fakeCall({ own: true, remote: false });
     call.start("start_call_dm");
-    call.advance(RING_TIMEOUT_MS + ANSWER_MARGIN_MS - SECOND);
+    call.advance(94 * SECOND);
     expect(call.ended).toEqual([]);
     call.advance(SECOND);
     expect(call.ended).toEqual(["remote"]);
   });
 
-  test("once answered, an outgoing call ends 20 s after the callee left", () => {
+  test("once answered, an outgoing call ends 2 to 3 s after the callee left", () => {
     const call = fakeCall({ own: true, remote: true });
     call.start("start_call_dm");
     call.advance(SECOND);
     call.presence.remote = false;
-    call.advance(REMOTE_GONE_MS + SECOND);
+    call.advance(CALLEE_GONE_MS);
+    expect(call.ended).toEqual([]);
+    call.advance(SECOND);
+    expect(call.ended).toEqual(["remote"]);
+  });
+
+  test("a callee gone for one second only keeps the outgoing call", () => {
+    const call = fakeCall({ own: true, remote: true });
+    call.start("start_call_dm");
+    call.advance(SECOND);
+    call.presence.remote = false;
+    call.advance(SECOND);
+    call.presence.remote = true;
+    call.advance(HOUR);
+    expect(call.ended).toEqual([]);
+  });
+
+  test("a callee seen between two ticks has answered", () => {
+    const call = fakeCall({ own: true, remote: true });
+    call.start("start_call_dm");
+    call.watch.look();
+    expect(call.pending.size).toBe(1);
+    call.presence.remote = false;
+    call.advance(CALLEE_GONE_MS + SECOND);
     expect(call.ended).toEqual(["remote"]);
   });
 });
@@ -138,6 +162,7 @@ describe("call watch lifecycle", () => {
     const call = fakeCall({ own: false, remote: false });
     call.start("join_existing_dm");
     call.watch.stop();
+    call.watch.look();
     expect(call.pending.size).toBe(0);
     call.advance(OWN_JOIN_MS);
     expect(call.ended).toEqual([]);
@@ -163,6 +188,7 @@ describe("rtc memberships", () => {
     sender: MARIA,
     joined: true,
     expiresAt: HOUR,
+    ageMs: 0,
     ...overrides,
   });
   const nobody = { own: false, remote: false };
@@ -183,6 +209,17 @@ describe("rtc memberships", () => {
     const dead = [membership({})];
     expect(callPresence(dead, FRAME, new Set(), HOUR - 1).remote).toBe(true);
     expect(callPresence(dead, FRAME, new Set(), HOUR)).toEqual(nobody);
+  });
+
+  test("a presence as old as the longest ringing no longer rings", () => {
+    expect(isRinging(membership({ ageMs: RING_TIMEOUT_MS - 1 }), 0)).toBe(true);
+    expect(isRinging(membership({ ageMs: RING_TIMEOUT_MS }), 0)).toBe(false);
+    expect(isRinging(membership({ joined: false }), 0)).toBe(false);
+  });
+
+  test("a presence the caller of the watch declares stale is nobody, whoever it belongs to", () => {
+    const dead = membership({ eventId: "$dead" });
+    expect(callPresence([dead], FRAME, new Set(["$dead"]), 0)).toEqual(nobody);
   });
 
   test("the frame is not its own remote side", () => {

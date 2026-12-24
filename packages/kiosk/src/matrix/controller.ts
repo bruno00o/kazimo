@@ -36,6 +36,7 @@ import {
   EventType,
   type MatrixClient,
   type MatrixEvent,
+  MatrixEventEvent,
   Preset,
   type Room,
   RoomEvent,
@@ -49,25 +50,33 @@ import {
   withMissed,
   withOnlyFrom,
   withoutMissedFrom,
-  withoutUnreadFrom,
   withoutUnreadItem,
   withRinging,
   withUnread,
 } from "../activity";
 import { dialIntentFor, dialLabelsFor } from "../dial";
-import { type FaceEntry, faceEntries, faceName, focusAfter } from "../faces";
+import { type FaceEntry, faceEntries, faceName, focusAfter, withAvatar } from "../faces";
 import { type Strings, stringsFor } from "../i18n";
 import { createIdleReturn, returnsToIdle, type Schedule } from "../idle";
 import { isNightAt } from "../night";
 import { mainScreenOn, mayAutoAnswer, mayInterrupt } from "../presence";
-import { playConnected, playEnded, playMessage, startRinging, stopRinging } from "../sounds";
+import {
+  playConnected,
+  playEnded,
+  playMessage,
+  startCalling,
+  startRinging,
+  stopCalling,
+  stopRinging,
+} from "../sounds";
 import { isControlClaimValid, mayReachFrame } from "./access";
 import { controlRoomCreation, settingsChanged } from "./bootstrap";
 import { CallHost, type CallIntent, RTC_MEMBER_TYPES } from "./call";
 import {
   callPresence,
   createCallWatch,
-  isActiveMembership,
+  isJoinContent,
+  isRinging,
   RING_TIMEOUT_MS,
   rtcMembershipsOf,
 } from "./call-watch";
@@ -102,7 +111,10 @@ const RETRY_BASE_MS = 5000;
 const RETRY_MAX_MS = 60_000;
 const RELOAD_AFTER_FAILURES = 5;
 const NIGHT_CHECK_MS = 30_000;
+const PHOTO_RETRY_MS = [5_000, 30_000, 120_000, 600_000, 1_800_000];
 const UNREAD_BODY_MAX_CHARS = 200;
+const MESSAGE_READING_MS = 15_000;
+const UNSHOWABLE_TYPES = new Set(["m.audio", "m.video", "m.file", "m.location"]);
 const RTC_MEMBER_POWER_LEVEL = 0;
 const RECONCILE_DEBOUNCE_MS = 500;
 const ENCRYPTION_ALGORITHM = "m.megolm.v1.aes-sha2";
@@ -125,6 +137,7 @@ export interface KioskCallbacks {
   reportContacts: (contacts: Contact[]) => void;
   reportRingDevices: (devices: RingDevices) => void;
   reportCallPlaced: (roomId: string) => void;
+  reportCallAnswered: () => void;
   reportPaired: (paired: boolean) => void;
   reportDialLabels: (labels: DialLabelSet) => void;
   reportDialScreen: (on: boolean) => void;
@@ -153,13 +166,25 @@ export interface KioskHandle {
 
 const INTERRUPTIBLE_MODES = new Set<KioskState["kind"]>(["idle", "message", "assistant"]);
 const USER_DRIVEN_MODES = new Set<KioskState["kind"]>([...INTERRUPTIBLE_MODES, "faces"]);
+const COVERING_MODES = new Set<KioskState["kind"]>(["assistant", "incoming-call", "in-call", "degraded"]);
 
-interface UnreadPayload {
+interface IncomingMessage {
   room: Room;
   event: MatrixEvent;
   sender: string;
+  kind: "text" | "photo" | "unshowable";
+  body: string | null;
   photo: PhotoRef | null;
 }
+
+interface Ringing {
+  roomId: string;
+  sender: string;
+  cancelTimers: () => void;
+}
+
+const excerpt = (body: string): string =>
+  body.length > UNREAD_BODY_MAX_CHARS ? `${body.slice(0, UNREAD_BODY_MAX_CHARS - 1).trimEnd()}…` : body;
 
 export function startKiosk(
   callbacks: KioskCallbacks,
@@ -262,14 +287,24 @@ export function startKiosk(
     let photoIndex = 0;
     let activity = emptyActivity();
     const pendingReads = new Map<string, MatrixEvent>();
-    const unreadPayloads = new WeakMap<UnreadItem, UnreadPayload>();
+    const lastSeen = new Map<string, MatrixEvent>();
+    const unreadMessages = new WeakMap<UnreadItem, IncomingMessage>();
+    const neverShown = new Set<IncomingMessage>();
+    let messageOnScreen: IncomingMessage | null = null;
+    let comingNext: IncomingMessage[] = [];
     let faceRooms: string[] = [];
     let facePeople: Person[] = [];
     let focusedFace = 0;
-    const faceAvatars = new Map<string, string>();
+    const avatars = new Map<string, string>();
+    const avatarsLoading = new Set<string>();
     let outgoingCallee: { roomId: string; userId: string } | null = null;
+    let callRoomId: string | null = null;
+    let callOver = false;
+    const keysHeardFrom = new Set<string>();
+    const waitingCallers = new Map<string, string>();
     let night = isNightAt(new Date(), config.nightStartHour, config.nightEndHour);
-    let ringing: { roomId: string; sender: string; caller: Person } | null = null;
+    let ringing: Ringing | null = null;
+    let shownAt = 0;
     let controlRoomId: string | null = null;
     let namedContacts = new Map<string, FrameContact>();
     const grantedAdmins = new Set(config.bootstrap ? [config.bootstrap.adminUserId] : []);
@@ -452,7 +487,7 @@ export function startKiosk(
     const isNightNow = () => isNightAt(new Date(), config.nightStartHour, config.nightEndHour);
 
     const addPhotos = (incoming: PhotoRef[]) => {
-      photos = [...incoming, ...photos]
+      photos = [...new Map([...photos, ...incoming].map((photo) => [photo.url, photo])).values()]
         .filter((photo) => photo.sender !== null && mayReach(photo.sender))
         .sort((a, b) => b.timestamp - a.timestamp)
         .slice(0, PHOTO_POOL_SIZE);
@@ -489,8 +524,24 @@ export function startKiosk(
       reportDialLabels();
     };
 
+    const keepCoveredMessage = () => {
+      const message = messageOnScreen;
+      messageOnScreen = null;
+      if (!message || performance.now() - shownAt >= MESSAGE_READING_MS) return;
+      setActivity({ ...activity, unread: [unreadItemOf(message), ...activity.unread] });
+    };
+
     const show = (state: KioskState) => {
+      if (COVERING_MODES.has(state.kind)) keepCoveredMessage();
       if (state.kind !== "incoming-call") stopRinging();
+      if (state.kind !== "in-call") {
+        stopCalling();
+        if (callHost?.active) hangUp();
+      }
+      if (state.kind !== "message") {
+        messageOnScreen = null;
+        comingNext = [];
+      }
       mode = state.kind;
       shown = state;
       reportDialLabels();
@@ -531,13 +582,36 @@ export function startKiosk(
     }, NIGHT_CHECK_MS);
     timers.add(nightTimer);
 
-    const personFor = async (room: Room, userId: string): Promise<Person> => {
+    const revealAvatar = (userId: string, url: string) => {
+      const pictured = withAvatar(shown, userId, url);
+      if (pictured === shown) return;
+      if (pictured.kind === "faces") facePeople = pictured.people;
+      show(pictured);
+    };
+
+    const loadAvatar = async (userId: string, mxc: string) => {
+      if (avatarsLoading.has(mxc)) return;
+      avatarsLoading.add(mxc);
+      const url = await plainMediaUrl(matrix, mxc).catch(() => null);
+      avatarsLoading.delete(mxc);
+      if (stopped || !url) return;
+      avatars.set(mxc, url);
+      revealAvatar(userId, url);
+    };
+
+    const avatarOf = (userId: string, mxc: string | undefined): string | null => {
+      if (!mxc) return null;
+      const known = avatars.get(mxc);
+      if (!known) void loadAvatar(userId, mxc);
+      return known ?? null;
+    };
+
+    const personFor = (room: Room, userId: string): Person => {
       const member = room.getMember(userId);
-      const mxc = member?.getMxcAvatarUrl();
       return {
         userId,
         displayName: nameOf(userId, member?.name ?? userId),
-        avatarUrl: mxc ? await plainMediaUrl(matrix, mxc) : null,
+        avatarUrl: avatarOf(userId, member?.getMxcAvatarUrl()),
         tint: tintOf(userId),
       };
     };
@@ -555,7 +629,10 @@ export function startKiosk(
     };
 
     const idleReturn = createIdleReturn(schedule, config.idleReturnSeconds * 1000, () => {
-      if (!stopped && returnsToIdle(mode)) showIdle();
+      if (stopped || !returnsToIdle(mode)) return;
+      const next = mayInterrupt(night, presence) ? comingNext.find(isUnread) : undefined;
+      if (next) showUnread(next);
+      else showIdle();
     });
     const scheduleIdleReturn = idleReturn.arm;
 
@@ -580,46 +657,113 @@ export function startKiosk(
       },
     );
 
+    const calleeArrived = () => {
+      if (!outgoingCallee) return;
+      const { userId } = outgoingCallee;
+      outgoingCallee = null;
+      stopCalling();
+      callHost?.reveal();
+      callbacks.reportCallAnswered();
+      setActivity(withoutMissedFrom(activity, userId));
+    };
+
     const watchCall = (roomId: string, intent: CallIntent) => {
       const memberships = () => {
         const room = matrix.getRoom(roomId);
         return room ? rtcMembershipsOf(room) : [];
       };
-      const staleIds = new Set(memberships().map((membership) => membership.eventId));
-      callWatch.start(intent, () => callPresence(memberships(), config.userId, staleIds, Date.now()));
+      const before = memberships();
+      keysHeardFrom.clear();
+      const isStale = (sender: string) =>
+        sender === config.userId || (intent === "start_call_dm" && !keysHeardFrom.has(sender));
+      const leavesWithOther = intent === "join_existing_dm";
+      let together = false;
+      callWatch.start(intent, () => {
+        const staleIds = before.filter(({ sender }) => isStale(sender)).map(({ eventId }) => eventId);
+        const present = callPresence(memberships(), config.userId, new Set(staleIds), Date.now());
+        if (present.remote) calleeArrived();
+        if (leavesWithOther && together && !present.remote) callOver = true;
+        together ||= present.own && present.remote;
+        return { ...present, remote: present.remote && !callOver };
+      });
+    };
+
+    const recordMissed = (roomId: string, userId: string) => {
+      if (!mayReach(userId)) return;
+      const from = nameOf(userId, matrix.getRoom(roomId)?.getMember(userId)?.name ?? userId);
+      setActivity(withMissed(activity, { userId, from, timestamp: Date.now() }));
+    };
+
+    const ringNextWaiting = () => {
+      for (const [roomId, sender] of waitingCallers) {
+        if (callOnScreen()) return;
+        waitingCallers.delete(roomId);
+        const room = matrix.getRoom(roomId);
+        const stillRinging =
+          room !== null &&
+          rtcMembershipsOf(room).some(
+            (membership) => membership.sender === sender && isRinging(membership, Date.now()),
+          );
+        if (stillRinging && mayReach(sender)) ring(room, sender);
+        else recordMissed(roomId, sender);
+      }
     };
 
     const endCall = () => {
       callWatch.stop();
       outgoingCallee = null;
+      callRoomId = null;
+      callOver = false;
       if (stopped || mode !== "in-call") return;
-      playEnded();
       showIdle();
+      playEnded();
+      ringNextWaiting();
     };
 
     const hangUp = () => {
-      if (!callHost?.active) return;
+      callOver = true;
       callWatch.stop();
-      void callHost.hangup().then(endCall, endCall);
+      if (callHost?.active) void callHost.hangup().then(endCall, endCall);
+      else endCall();
     };
 
     const mountCall = (room: Room, person: Person, intent: CallIntent) => {
       const container = document.getElementById(CALL_CONTAINER_ID);
       if (stopped || !callHost || !container) return false;
       show({ kind: "in-call", caller: person });
-      callHost.mount(room.roomId, container, endCall, intent);
-      watchCall(room.roomId, intent);
-      return true;
+      callRoomId = room.roomId;
+      try {
+        callHost.mount(room.roomId, container, endCall, intent);
+        watchCall(room.roomId, intent);
+        return true;
+      } catch (error) {
+        console.error("call mount failed", error);
+        callbacks.reportFault(`call mount failed: ${error}`);
+        hangUp();
+        return false;
+      }
     };
 
-    const connect = (room: Room, caller: Person) => {
-      if (stopped || !callHost || mode === "in-call") return;
+    const endRing = () => {
+      ringing?.cancelTimers();
       ringing = null;
-      setActivity(withRinging(withoutMissedFrom(activity, caller.userId), null));
-      if (mountCall(room, caller, "join_existing_dm")) playConnected();
+      stopRinging();
+      setActivity(withRinging(activity, null));
     };
 
-    const placeCall = async (roomId: string) => {
+    const connect = (room: Room, callerId: string) => {
+      if (stopped || !callHost || mode === "in-call") return;
+      endRing();
+      if (!mountCall(room, personFor(room, callerId), "join_existing_dm")) {
+        recordMissed(room.roomId, callerId);
+        if (mode === "incoming-call") showIdle();
+        return;
+      }
+      setActivity(withoutMissedFrom(activity, callerId));
+      playConnected();
+    };
+
+    const placeCall = (roomId: string) => {
       if (stopped || !callHost || !USER_DRIVEN_MODES.has(mode) || roomId === controlRoomId) return;
       const room = matrix.getRoom(roomId);
       if (room?.getMyMembership() !== "join") return;
@@ -628,16 +772,13 @@ export function startKiosk(
         .map((member) => member.userId)
         .find((id) => id !== config.userId);
       if (!calleeId) return;
+      if (!mountCall(room, personFor(room, calleeId), "start_call_dm")) return;
       outgoingCallee = { roomId, userId: calleeId };
-      const callee = await personFor(room, calleeId);
-      if (!USER_DRIVEN_MODES.has(mode) || !mountCall(room, callee, "start_call_dm")) {
-        outgoingCallee = null;
-        return;
-      }
       callbacks.reportCallPlaced(roomId);
+      startCalling();
     };
 
-    placeCallSink = (roomId) => void placeCall(roomId);
+    placeCallSink = placeCall;
 
     sendMessageSink = (roomId, text) => {
       if (roomId === controlRoomId) return;
@@ -646,45 +787,51 @@ export function startKiosk(
 
     const miss = () => {
       if (!ringing) return;
-      const { caller } = ringing;
-      ringing = null;
-      stopRinging();
-      setActivity(
-        withRinging(
-          withMissed(activity, { userId: caller.userId, from: caller.displayName, timestamp: Date.now() }),
-          null,
-        ),
-      );
+      const { roomId, sender } = ringing;
+      endRing();
+      recordMissed(roomId, sender);
       if (mode === "incoming-call") showIdle();
-    };
-
-    const ring = async (room: Room, callerId: string) => {
-      const caller = await personFor(room, callerId);
-      if (stopped || mode === "in-call" || !mayReach(callerId)) return;
-      ringing = { roomId: room.roomId, sender: callerId, caller };
-      show({ kind: "incoming-call", caller });
-      startRinging();
-      setActivity(withRinging(activity, caller.displayName));
-      later(() => {
-        if (ringing?.roomId !== room.roomId || mode !== "incoming-call" || !mayReach(callerId)) return;
-        if (mayAutoAnswer(isNightNow(), presence)) connect(room, caller);
-      }, config.autoAnswerDelayMs);
-      later(() => {
-        if (ringing?.roomId === room.roomId && mode === "incoming-call") miss();
-      }, RING_TIMEOUT_MS);
+      ringNextWaiting();
     };
 
     const answer = () => {
       if (stopped || !ringing || mode !== "incoming-call") return;
       const room = matrix.getRoom(ringing.roomId);
-      if (room) connect(room, ringing.caller);
+      if (room) connect(room, ringing.sender);
+    };
+
+    const ring = (room: Room, callerId: string) => {
+      const caller = personFor(room, callerId);
+      const cancelAutoAnswer = schedule(() => {
+        if (mayReach(callerId) && mayAutoAnswer(isNightNow(), presence)) answer();
+      }, config.autoAnswerDelayMs);
+      const cancelTimeout = schedule(miss, RING_TIMEOUT_MS);
+      ringing = {
+        roomId: room.roomId,
+        sender: callerId,
+        cancelTimers: () => {
+          cancelAutoAnswer();
+          cancelTimeout();
+        },
+      };
+      show({ kind: "incoming-call", caller });
+      shownAt = performance.now();
+      setActivity(withRinging(activity, caller.displayName));
+      startRinging();
+    };
+
+    const receiveCall = (room: Room, callerId: string, renewed = false) => {
+      const callsBack = callOver && !renewed;
+      if (!callOnScreen()) ring(room, callerId);
+      else if (room.roomId !== (ringing?.roomId ?? callRoomId) || callsBack)
+        waitingCallers.set(room.roomId, callerId);
     };
 
     const decline = () => {
       if (stopped || !ringing) return;
-      ringing = null;
-      setActivity(withRinging(activity, null));
+      endRing();
       showIdle();
+      ringNextWaiting();
     };
 
     answerSink = answer;
@@ -699,34 +846,14 @@ export function startKiosk(
 
     const currentFaces = () => faceEntries(faceRoomViews(), config.userId, mayReach);
 
-    const avatarMxcOf = (entry: FaceEntry) =>
-      matrix.getRoom(entry.roomId)?.getMember(entry.userId)?.getMxcAvatarUrl() ?? null;
-
     const facePersonOf = (entry: FaceEntry): Person => {
       const member = matrix.getRoom(entry.roomId)?.getMember(entry.userId);
-      const mxc = avatarMxcOf(entry);
       return {
         userId: entry.userId,
         displayName: faceName(namedContacts.get(entry.userId)?.name, member?.name ?? entry.userId),
-        avatarUrl: mxc ? (faceAvatars.get(mxc) ?? null) : null,
+        avatarUrl: avatarOf(entry.userId, member?.getMxcAvatarUrl()),
         tint: tintOf(entry.userId),
       };
-    };
-
-    const resolveFaceAvatars = async (entries: FaceEntry[]) => {
-      let resolved = false;
-      for (const entry of entries) {
-        const mxc = avatarMxcOf(entry);
-        if (!mxc || faceAvatars.has(mxc)) continue;
-        const url = await plainMediaUrl(matrix, mxc).catch(() => null);
-        if (!url) continue;
-        faceAvatars.set(mxc, url);
-        resolved = true;
-      }
-      if (!resolved || stopped || mode !== "faces") return;
-      const byUser = new Map(entries.map((entry) => [entry.userId, facePersonOf(entry)]));
-      facePeople = facePeople.map((person) => byUser.get(person.userId) ?? person);
-      showFaces();
     };
 
     const enterFaces = () => {
@@ -738,7 +865,6 @@ export function startKiosk(
       focusedFace = 0;
       showFaces();
       scheduleIdleReturn();
-      void resolveFaceAvatars(entries);
     };
 
     const moveFace = (step: number) => {
@@ -751,25 +877,17 @@ export function startKiosk(
 
     const callFace = () => {
       const roomId = faceRooms[focusedFace];
-      if (roomId) void placeCall(roomId);
+      if (roomId) placeCall(roomId);
     };
 
-    const showNextUnread = async () => {
-      const item = activity.unread[0];
-      if (!item) return;
-      activity = withoutUnreadItem(activity, item);
-      callbacks.reportActivity(activity);
-      const payload = unreadPayloads.get(item);
-      if (!payload) {
-        show({
-          kind: "message",
-          from: { userId: item.userId, displayName: item.from, avatarUrl: null, tint: tintOf(item.userId) },
-          text: item.body ?? "",
-        });
-        scheduleIdleReturn();
-        return;
-      }
-      await presentMessage(payload.room, payload.event, payload.sender, item.kind, item.body, payload.photo);
+    const showNextUnread = () => {
+      const isReady = (item: UnreadItem) => {
+        const message = unreadMessages.get(item);
+        return message?.kind !== "photo" || message.photo !== null;
+      };
+      const item = activity.unread.find(isReady) ?? activity.unread[0];
+      const message = item && unreadMessages.get(item);
+      if (message) showUnread(message);
     };
 
     dialSink = (event) => {
@@ -779,6 +897,7 @@ export function startKiosk(
         unread: activity.unread.length,
         hasFaces: event.t === "wheel" && mode !== "faces" && currentFaces().length > 0,
         voicePlaying,
+        shownForMs: performance.now() - shownAt,
       });
       switch (intent.kind) {
         case "answer":
@@ -794,10 +913,11 @@ export function startKiosk(
         case "call-face":
           return callFace();
         case "show-unread":
-          return void showNextUnread();
+          return showNextUnread();
         case "back-to-idle":
           return showIdle();
         case "stop-voice":
+          comingNext = [];
           return callbacks.stopVoice();
         case "none":
           return;
@@ -806,13 +926,8 @@ export function startKiosk(
 
     clearSink = (what) => {
       if (stopped) return;
-      if (what === "unread") {
-        for (const event of pendingReads.values()) {
-          void matrix.sendReadReceipt(event).catch(() => {});
-        }
-        pendingReads.clear();
-      }
       setActivity(cleared(activity, what));
+      if (what === "unread") for (const [roomId, event] of [...pendingReads]) markSeen(roomId, event);
     };
 
     showPhotosSink = async (userId) => {
@@ -824,8 +939,9 @@ export function startKiosk(
       if (!photo || !sender) return nothing;
       const room = joinedRooms().find((candidate) => candidate.getMember(sender));
       const from = room
-        ? await personFor(room, sender)
+        ? personFor(room, sender)
         : { userId: sender, displayName: sender, avatarUrl: null, tint: tintOf(sender) };
+      keepCoveredMessage();
       show({ kind: "message", from, photo });
       scheduleIdleReturn();
       return { shown: 1, from: from.displayName, timestamp: photo.timestamp };
@@ -837,7 +953,7 @@ export function startKiosk(
       const events = room.getLiveTimeline().getEvents();
       const messages: HistoryMessage[] = [];
       let latestRead: MatrixEvent | null = null;
-      const senders = new Set<string>();
+      const readIds = new Set<string | undefined>();
       for (const event of [...events].reverse()) {
         if (messages.length >= limit) break;
         const sender = event.getSender();
@@ -850,7 +966,7 @@ export function startKiosk(
           messages.push({
             from,
             kind: "text",
-            body: String(content.body ?? "").slice(0, UNREAD_BODY_MAX_CHARS),
+            body: excerpt(String(content.body ?? "")),
             timestamp: event.getTs(),
           });
         } else if (content.msgtype === "m.image") {
@@ -864,42 +980,126 @@ export function startKiosk(
           continue;
         }
         latestRead ??= event;
-        senders.add(sender);
+        readIds.add(event.getId());
       }
-      if (latestRead) {
-        void matrix.sendReadReceipt(latestRead).catch(() => {});
-        pendingReads.delete(roomId);
-      }
-      let remaining = activity;
-      for (const sender of senders) remaining = withoutUnreadFrom(remaining, sender);
-      if (remaining !== activity) setActivity(remaining);
+      const unread = activity.unread.filter((item) => !readIds.has(unreadMessages.get(item)?.event.getId()));
+      if (unread.length < activity.unread.length) setActivity({ ...activity, unread });
+      if (latestRead) markSeen(roomId, latestRead);
       return messages.reverse();
     };
 
-    const presentMessage = async (
-      room: Room,
-      event: MatrixEvent,
-      sender: string,
-      kind: "text" | "photo",
-      body: string | null,
-      photo: PhotoRef | null,
-    ) => {
-      const from = await personFor(room, sender);
-      if (stopped) return;
-      show(photo ? { kind: "message", from, photo } : { kind: "message", from, text: body ?? "" });
-      playMessage();
+    const isUnread = (message: IncomingMessage) =>
+      activity.unread.some((item) => unreadMessages.get(item) === message);
+
+    const forgetUnread = (message: IncomingMessage) => {
+      const item = activity.unread.find((candidate) => unreadMessages.get(candidate) === message);
+      if (!item) return;
+      activity = withoutUnreadItem(activity, item);
+      callbacks.reportActivity(activity);
+    };
+
+    const unreadItemOf = (message: IncomingMessage): UnreadItem => {
+      const { room, sender, kind, body } = message;
+      const item: UnreadItem = {
+        userId: sender,
+        from: nameOf(sender, room.getMember(sender)?.name ?? sender),
+        tint: tintOf(sender),
+        kind: kind === "photo" ? "photo" : "text",
+        body: kind === "unshowable" ? strings.unshowable : body && excerpt(body),
+        timestamp: Date.now(),
+      };
+      unreadMessages.set(item, message);
+      return item;
+    };
+
+    const recordUnread = (message: IncomingMessage) => {
+      pendingReads.set(message.room.roomId, message.event);
+      const [oldest] = activity.unread;
+      const next = withUnread(activity, unreadItemOf(message));
+      const dropped = oldest && !next.unread.includes(oldest) && unreadMessages.get(oldest);
+      if (dropped) neverShown.add(dropped);
+      setActivity(next);
+    };
+
+    const markSeen = (roomId: string, event: MatrixEvent) => {
+      const previous = lastSeen.get(roomId);
+      const latest = previous && previous.getTs() > event.getTs() ? previous : event;
+      lastSeen.set(roomId, latest);
+      if (pendingReads.get(roomId) === event) pendingReads.delete(roomId);
+      const unseen = [...neverShown, ...activity.unread.map((item) => unreadMessages.get(item))];
+      const unseenBefore = (seen: MatrixEvent) =>
+        unseen.some((message) => message?.room.roomId === roomId && message.event.getTs() < seen.getTs());
+      const readUpTo = [latest, event].find((candidate) => !unseenBefore(candidate));
+      if (readUpTo) void matrix.sendReadReceipt(readUpTo).catch(() => {});
+    };
+
+    const present = (message: IncomingMessage) => {
+      const { room, sender, kind, body, photo } = message;
+      const from = personFor(room, sender);
+      const visible = kind === "text" || photo !== null;
+      messageOnScreen = message;
+      shownAt = performance.now();
+      show(
+        photo
+          ? { kind: "message", from, photo }
+          : { kind: "message", from, text: visible ? (body ?? "") : strings.unshowable },
+      );
       scheduleIdleReturn();
-      void matrix.sendReadReceipt(event).catch(() => {});
-      if (pendingReads.get(room.roomId) === event) pendingReads.delete(room.roomId);
-      callbacks.announce({ from: from.displayName, kind, body });
+      if (visible) markSeen(room.roomId, message.event);
+      callbacks.announce({ from: from.displayName, kind: visible ? kind : "unshowable", body });
+      playMessage();
+    };
+
+    const mayPresent = () =>
+      mayInterrupt(night, presence) && INTERRUPTIBLE_MODES.has(mode) && messageOnScreen === null;
+
+    const showUnread = (message: IncomingMessage) => {
+      forgetUnread(message);
+      present(message);
+    };
+
+    const deliver = (message: IncomingMessage) => {
+      if (mayPresent() || messageOnScreen === message) return showUnread(message);
+      if (messageOnScreen && mayInterrupt(night, presence)) comingNext.push(message);
+      if (!isUnread(message)) recordUnread(message);
+    };
+
+    const pause = (ms: number) => new Promise<void>((resume) => schedule(resume, ms));
+
+    const receivePhoto = async (message: IncomingMessage) => {
+      neverShown.add(message);
+      for (const [attempt, retryMs] of [...PHOTO_RETRY_MS, null].entries()) {
+        const photo = await photoFromEvent(matrix, message.event).catch(() => null);
+        if (stopped || !mayReach(message.sender)) return;
+        if (photo) {
+          message.photo = photo;
+          addPhotos([photo]);
+          photoIndex = 0;
+          neverShown.delete(message);
+          return deliver(message);
+        }
+        if (attempt === 0) recordUnread(message);
+        if (retryMs !== null) await pause(retryMs);
+      }
+      neverShown.delete(message);
+      callbacks.reportFault("a photo could not be downloaded");
     };
 
     const handleMessage = async (room: Room, event: MatrixEvent) => {
       await matrix.decryptEventIfNeeded(event);
-      if (event.getType() !== "m.room.message") return;
-      const content = event.getContent();
+      if (stopped) return;
+      if (event.isDecryptionFailure()) {
+        event.once(MatrixEventEvent.Decrypted, () => receiveEvent(room, event));
+        return;
+      }
       const sender = event.getSender();
       if (!sender) return;
+      if (event.getType() === EventType.RTCDecline) {
+        calleeDeclined(room, event);
+        return;
+      }
+      if (event.getType() !== "m.room.message") return;
+      const content = event.getContent();
 
       const text = content.msgtype === "m.text" ? String(content.body ?? "") : "";
       if (text.startsWith(PAIRING_PREFIX)) {
@@ -908,45 +1108,47 @@ export function startKiosk(
       }
       if (!mayReach(sender)) return;
 
-      const recordUnread = (kind: "text" | "photo", body: string | null, photo: PhotoRef | null) => {
-        pendingReads.set(room.roomId, event);
-        const item: UnreadItem = {
-          userId: sender,
-          from: nameOf(sender, room.getMember(sender)?.name ?? sender),
-          tint: tintOf(sender),
-          kind,
-          body: body ? body.slice(0, UNREAD_BODY_MAX_CHARS) : null,
-          timestamp: Date.now(),
-        };
-        unreadPayloads.set(item, { room, event, sender, photo });
-        setActivity(withUnread(activity, item));
-      };
-
-      const display = (kind: "text" | "photo", body: string | null, photo?: PhotoRef) =>
-        presentMessage(room, event, sender, kind, body, photo ?? null);
-
+      const incoming = { room, event, sender, photo: null };
       if (content.msgtype === "m.image") {
-        const photo = await photoFromEvent(matrix, event);
-        if (!photo || stopped || !mayReach(sender)) return;
-        addPhotos([photo]);
-        photoIndex = 0;
-        if (!mayInterrupt(night, presence) || !INTERRUPTIBLE_MODES.has(mode)) {
-          recordUnread("photo", photo.caption, photo);
-        } else {
-          await display("photo", photo.caption, photo);
-        }
-        return;
-      }
+        const body = captionOf(content.body as string | undefined);
+        await receivePhoto({ ...incoming, kind: "photo", body });
+      } else if (content.msgtype === "m.text") deliver({ ...incoming, kind: "text", body: text });
+      else if (UNSHOWABLE_TYPES.has(content.msgtype ?? ""))
+        deliver({ ...incoming, kind: "unshowable", body: null });
+    };
 
-      if (content.msgtype === "m.text") {
-        const body = String(content.body ?? "");
-        if (!mayInterrupt(night, presence) || !INTERRUPTIBLE_MODES.has(mode)) {
-          recordUnread("text", body, null);
-        } else {
-          await display("text", body);
-        }
+    const receiveEvent = (room: Room, event: MatrixEvent) => {
+      if (stopped) return;
+      void handleMessage(room, event).catch((error) => {
+        console.error("message handling failed", error);
+        callbacks.reportFault(`message handling failed: ${error}`);
+      });
+    };
+
+    const calleeDeclined = (room: Room, event: MatrixEvent) => {
+      if (outgoingCallee?.roomId !== room.roomId || outgoingCallee.userId !== event.getSender()) return;
+      const ownRing = [...room.getLiveTimeline().getEvents()]
+        .reverse()
+        .find(
+          (candidate) =>
+            candidate.getSender() === config.userId && candidate.getType() === EventType.RTCNotification,
+        );
+      if (ownRing && event.getRelation()?.event_id === ownRing.getId()) hangUp();
+    };
+
+    const loadPhotos = async (room: Room) => {
+      for (const retryMs of [...PHOTO_RETRY_MS, null]) {
+        const { photos: loaded, failed } = await loadRecentPhotos(matrix, room, mayReach);
+        if (stopped) return;
+        addPhotos(loaded);
+        if (loaded.length > 0 && mode === "idle") showIdle();
+        if (failed === 0 || retryMs === null) return;
+        await pause(retryMs);
       }
     };
+
+    const startLoadingPhotos = (room: Room) =>
+      void loadPhotos(room).catch((error) => console.error(`photos failed to load in ${room.roomId}`, error));
 
     let lastContacts = "";
     const reportContacts = () => {
@@ -966,6 +1168,9 @@ export function startKiosk(
       if (ringing && !mayReach(ringing.sender)) decline();
       for (const [roomId, event] of pendingReads) {
         if (!mayReach(event.getSender() ?? "")) pendingReads.delete(roomId);
+      }
+      for (const message of neverShown) {
+        if (!mayReach(message.sender)) neverShown.delete(message);
       }
       const allowed = withOnlyFrom(activity, mayReach);
       if (allowed !== activity) setActivity(allowed);
@@ -1150,7 +1355,7 @@ export function startKiosk(
       if (String(syncState) === "SYNCING" && mode === "degraded") showIdle();
     });
 
-    matrix.on(RoomStateEvent.Events, (event: MatrixEvent) => {
+    matrix.on(RoomStateEvent.Events, (event: MatrixEvent, _state, previous) => {
       if (stopped) return;
       if (event.getType() === CONTACT_EVENT_TYPE) {
         if (event.getRoomId() === controlRoomId) {
@@ -1172,23 +1377,30 @@ export function startKiosk(
         return;
       }
       if (!RTC_MEMBER_TYPES.has(event.getType())) return;
-      const active = Object.keys(event.getContent()).length > 0;
+      const active = isJoinContent(event.getContent());
       const sender = event.getSender();
-      if (!sender || sender === config.userId) return;
+      const roomId = event.getRoomId();
+      if (!sender || !roomId || roomId === controlRoomId) return;
+      if (roomId === callRoomId) callWatch.look();
+      if (sender === config.userId) return;
       if (!active) {
-        if (ringing && ringing.sender === sender && ringing.roomId === event.getRoomId()) miss();
+        if (ringing?.sender === sender && ringing.roomId === roomId) miss();
+        else if (waitingCallers.get(roomId) === sender) {
+          waitingCallers.delete(roomId);
+          recordMissed(roomId, sender);
+        }
         return;
       }
-      if (outgoingCallee?.userId === sender && outgoingCallee.roomId === event.getRoomId()) {
-        outgoingCallee = null;
-        setActivity(withoutMissedFrom(activity, sender));
-      }
-      if (callOnScreen()) return;
-      const roomId = event.getRoomId();
-      if (roomId === controlRoomId) return;
-      const room = roomId ? matrix.getRoom(roomId) : null;
+      const room = matrix.getRoom(roomId);
       if (room?.getMyMembership() !== "join" || !mayReach(sender)) return;
-      void ring(room, sender);
+      const renewed = previous !== null && isJoinContent(previous.getContent());
+      if ((event.getAge() ?? 0) < RING_TIMEOUT_MS) receiveCall(room, sender, renewed);
+      else if (!callOnScreen()) recordMissed(roomId, sender);
+    });
+
+    matrix.on(ClientEvent.ToDeviceEvent, (event: MatrixEvent) => {
+      const sender = event.getSender();
+      if (sender && event.getType() === EventType.CallEncryptionKeysPrefix) keysHeardFrom.add(sender);
     });
 
     matrix.on(
@@ -1197,7 +1409,7 @@ export function startKiosk(
         if (stopped || !eventRoom || eventRoom.getMyMembership() !== "join") return;
         if (toStartOfTimeline || !data.liveEvent) return;
         if (event.getSender() === config.userId) return;
-        void handleMessage(eventRoom, event).catch(() => {});
+        receiveEvent(eventRoom, event);
       },
     );
 
@@ -1211,10 +1423,9 @@ export function startKiosk(
       }
       void matrix
         .joinRoom(room.roomId)
-        .then(async (joined) => {
-          reportUnencrypted(joined);
-          addPhotos(await loadRecentPhotos(matrix, joined, mayReach));
+        .then((joined) => {
           if (stopped) return;
+          reportUnencrypted(joined);
           const found = findControlRoom();
           if (found) {
             setControlRoom(found);
@@ -1222,30 +1433,23 @@ export function startKiosk(
           }
           reportContacts();
           reportRingDevices();
-          if (mode === "idle") showIdle();
+          startLoadingPhotos(joined);
         })
         .catch((error) => console.error(`auto-join failed for ${room.roomId}`, error));
     });
 
-    const ongoingCall = () => {
-      for (const room of joinedRooms()) {
-        if (room.roomId === controlRoomId) continue;
+    const ringingRooms = () =>
+      joinedRooms().flatMap((room) => {
+        if (room.roomId === controlRoomId) return [];
         const caller = rtcMembershipsOf(room).find(
           (membership) =>
             membership.sender !== config.userId &&
-            isActiveMembership(membership, Date.now()) &&
+            isRinging(membership, Date.now()) &&
             mayReach(membership.sender),
         );
-        if (caller) return { room, sender: caller.sender };
-      }
-      return null;
-    };
+        return caller ? [{ room, sender: caller.sender }] : [];
+      });
 
-    for (const room of joinedRooms()) {
-      reportUnencrypted(room);
-      addPhotos(await loadRecentPhotos(matrix, room, mayReach));
-      if (stopped) return;
-    }
     reportContacts();
     reportRingDevices();
     if (mode === "idle") showIdle();
@@ -1253,10 +1457,15 @@ export function startKiosk(
       await welcomeAdmin(config.bootstrap).catch((error) =>
         console.error("control room bootstrap failed", error),
       );
+      if (stopped) return;
     } else if (controlRoomId) void reconcileContacts();
 
-    const ongoing = ongoingCall();
-    if (ongoing && !callOnScreen()) void ring(ongoing.room, ongoing.sender);
+    for (const { room, sender } of ringingRooms()) receiveCall(room, sender);
+
+    for (const room of joinedRooms()) {
+      reportUnencrypted(room);
+      startLoadingPhotos(room);
+    }
 
     const rotate = setInterval(() => {
       if (stopped || mode !== "idle" || photos.length < 2) return;
@@ -1264,6 +1473,30 @@ export function startKiosk(
       showIdle();
     }, PHOTO_ROTATE_MS);
     timers.add(rotate);
+  };
+
+  const release = () => {
+    assistantSink = null;
+    answerSink = null;
+    clearSink = null;
+    placeCallSink = null;
+    sendMessageSink = null;
+    showPhotosSink = null;
+    historySink = null;
+    ringStaleSink = null;
+    dialSink = null;
+    voiceSink = null;
+    screenSink = null;
+    langSink = null;
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+    stopRinging();
+    stopCalling();
+    void callHost?.hangup();
+    callHost = null;
+    client?.removeAllListeners();
+    client?.stopClient();
+    client = null;
   };
 
   let failures = 0;
@@ -1277,9 +1510,7 @@ export function startKiosk(
         console.error("kiosk startup failed", error);
         callbacks.reportFault(String(error));
         callbacks.setState({ kind: "degraded" });
-        client?.stopClient();
-        client = null;
-        callHost = null;
+        release();
         failures += 1;
         if (failures >= RELOAD_AFTER_FAILURES) {
           location.reload();
@@ -1293,21 +1524,7 @@ export function startKiosk(
   return {
     stop() {
       stopped = true;
-      assistantSink = null;
-      answerSink = null;
-      clearSink = null;
-      placeCallSink = null;
-      sendMessageSink = null;
-      showPhotosSink = null;
-      historySink = null;
-      ringStaleSink = null;
-      dialSink = null;
-      voiceSink = null;
-      langSink = null;
-      for (const timer of timers) clearTimeout(timer);
-      timers.clear();
-      void callHost?.hangup();
-      client?.stopClient();
+      release();
     },
     showAssistant(tree) {
       assistantSink?.(tree);

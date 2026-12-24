@@ -3,10 +3,10 @@ import { fallbackTint } from "@kazimo/shared";
 import {
   cleared,
   emptyActivity,
+  MAX_UNREAD,
   messageChipOf,
   withMissed,
   withoutMissedFrom,
-  withoutUnreadFrom,
   withoutUnreadItem,
   withRinging,
   withUnread,
@@ -18,8 +18,8 @@ const textFrom = (userId: string, from: string) =>
 describe("activity", () => {
   test("accumulates and caps unread", () => {
     let activity = emptyActivity();
-    for (let i = 0; i < 25; i++) activity = withUnread(activity, textFrom("@rui", "Rui"));
-    expect(activity.unread.length).toBe(20);
+    for (let i = 0; i < MAX_UNREAD + 5; i++) activity = withUnread(activity, textFrom("@rui", "Rui"));
+    expect(activity.unread.length).toBe(100);
   });
 
   test("clearing one side keeps the other", () => {
@@ -35,13 +35,6 @@ describe("activity", () => {
     activity = withMissed(activity, { userId: "@rui", from: "Rui", timestamp: 2 });
     const after = withoutMissedFrom(activity, "@maria");
     expect(after.missed.map((c) => c.from)).toEqual(["Rui"]);
-  });
-
-  test("reading one person's messages clears their unread only", () => {
-    let activity = withUnread(emptyActivity(), textFrom("@rui", "Rui"));
-    activity = withUnread(activity, textFrom("@maria", "Maria"));
-    const after = withoutUnreadFrom(activity, "@rui");
-    expect(after.unread.map((item) => item.from)).toEqual(["Maria"]);
   });
 
   test("the chip names the latest sender in their colour", () => {

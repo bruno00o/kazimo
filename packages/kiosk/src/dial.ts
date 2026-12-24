@@ -27,7 +27,10 @@ export interface DialContext {
   unread: number;
   hasFaces: boolean;
   voicePlaying: boolean;
+  shownForMs: number;
 }
+
+export const PRESS_GRACE_MS = 700;
 
 const WHEEL_ENTERS_FACES = new Set<KioskState["kind"]>(["idle", "message", "assistant"]);
 
@@ -43,10 +46,13 @@ export const dialIntentFor = (event: DialEvent, context: DialContext): DialInten
   }
   if (event.t !== "button" || event.k !== "press") return NONE;
   const green = event.b === "green";
+  const surprised = context.shownForMs < PRESS_GRACE_MS;
   if (!green && context.voicePlaying && !CALL_MODES.has(mode)) return { kind: "stop-voice" };
   switch (mode) {
     case "incoming-call":
-      return green ? { kind: "answer" } : { kind: "decline" };
+      if (green) return { kind: "answer" };
+      if (surprised) return context.voicePlaying ? { kind: "stop-voice" } : NONE;
+      return { kind: "decline" };
     case "in-call":
       return green ? NONE : { kind: "hang-up" };
     case "faces":
@@ -55,7 +61,7 @@ export const dialIntentFor = (event: DialEvent, context: DialContext): DialInten
       return green && context.unread > 0 ? { kind: "show-unread" } : NONE;
     case "message":
       if (!green) return { kind: "back-to-idle" };
-      return context.unread > 0 ? { kind: "show-unread" } : NONE;
+      return context.unread > 0 && !surprised ? { kind: "show-unread" } : NONE;
     default:
       return NONE;
   }
