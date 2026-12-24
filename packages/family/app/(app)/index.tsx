@@ -18,10 +18,8 @@ import {
   conversations,
   leaveConversation,
   markRead,
-  reconnect,
   setRoomMuted,
   subscribeConversations,
-  watchConnectivity,
 } from "../../src/session";
 import { useSession } from "../../src/session-context";
 
@@ -32,7 +30,7 @@ const MUTE_ACTION = "mute";
 const LEAVE_ACTION = "leave";
 
 export default function Home() {
-  const { client, sync, signOut, identity } = useSession();
+  const { client, sync, link, signOut, identity } = useSession();
   const frame = useFrame();
   const router = useRouter();
   const [list, setList] = useState<Conversation[] | null>(null);
@@ -87,20 +85,7 @@ export default function Home() {
     };
   }, [client, sync, refreshInvites]);
 
-  useEffect(() => {
-    let stop: (() => void) | null = null;
-    let cancelled = false;
-    void watchConnectivity(sync, setOffline)
-      .then((off) => {
-        if (cancelled) off();
-        else stop = off;
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-      stop?.();
-    };
-  }, [sync]);
+  useEffect(() => link.watchOffline(setOffline), [link]);
 
   useFocusEffect(refresh);
 
@@ -226,7 +211,7 @@ export default function Home() {
           params: { roomId: frame.roomId, video: "1", direction: "out" },
         });
     },
-    onRetry: () => void reconnect(sync).catch(() => {}),
+    onRetry: () => link.wake(),
     onPair: () => router.push("/pair"),
     onAcceptInvite: (invite: RoomInvite) => answerInvite(invite, true),
     onDeclineInvite: (invite: RoomInvite) => answerInvite(invite, false),

@@ -1,6 +1,7 @@
 import type { ClientLike } from "@unomed/react-native-matrix-sdk";
 import { Stack } from "expo-router";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useCallback, useEffect } from "react";
+import { useForeground } from "../../src/foreground";
 import { frameAccess, profileName } from "../../src/frame";
 import { FrameProvider, useFrame } from "../../src/frame-context";
 import { modalPresentation, sheetPresentation, useHeaderOptions } from "../../src/header";
@@ -20,12 +21,14 @@ const frameNameOf = async (client: ClientLike): Promise<string | null> => {
 function VoipTokenOnFrameRoom() {
   const { client, identity } = useSession();
   const { roomId, roomJoined } = useFrame();
-  useEffect(() => {
+  const publish = useCallback(() => {
     if (!roomId || !roomJoined || !identity.deviceId) return;
-    void publishVoipToken(client, identity.deviceId).catch((error) =>
+    void publishVoipToken(client, identity.deviceId, roomId).catch((error) =>
       console.error("voip token publish failed", error),
     );
   }, [client, identity.deviceId, roomId, roomJoined]);
+  useEffect(publish, [publish]);
+  useForeground(publish);
   return null;
 }
 

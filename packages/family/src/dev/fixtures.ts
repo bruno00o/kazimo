@@ -174,6 +174,15 @@ const image = (
   ...ownership(who === null, delivery),
 });
 
+const unsupported = (who: FixturePerson, timestamp: number): ChatItem => ({
+  kind: "unsupported",
+  id: nextId(),
+  senderId: who.userId,
+  senderName: who.name,
+  timestamp,
+  ...ownership(false, "sent"),
+});
+
 const marker = (timestamp: number): ChatItem => ({ kind: "dayMarker", id: `day:${timestamp}`, timestamp });
 
 const GRANDMA: FixturePerson = { userId: FRAME_USER_ID, name: FRAME_NAME, tint: "petroleo" };
@@ -192,8 +201,10 @@ export const ruiChat = (): ChatItem[] => [
   marker(todayAt(9, 0)),
   image(RUI, BLURHASH.robin, 2048, 1638, todayAt(9, 12)),
   text(RUI, "It was on the balcony this morning", todayAt(9, 12)),
+  unsupported(RUI, todayAt(9, 14)),
   text(null, "Beautiful", todayAt(9, 20), "sent"),
   text(null, "Can you send it to Grandma too?", todayAt(9, 21), "pending", true),
+  text(null, "She will love it", todayAt(9, 22), "pending"),
 ];
 
 export const SAMPLE_KEY_ROWS = ["EsTj 3yhv 9KcP Lm2Q", "rX7d Bn4W uF8a Zk6t", "Hq1R pV5s Yw3N gC9e"];

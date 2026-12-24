@@ -9,8 +9,9 @@ export type PendingRingCall = {
 
 export type PendingRingCalls = {
   remember: (payload: unknown, now?: number) => PendingRingCall | null;
-  forRoom: (roomId: string, now?: number) => PendingRingCall | null;
-  forUuid: (uuid: string, now?: number) => PendingRingCall | null;
+  recall: (payload: unknown) => PendingRingCall | null;
+  forRoom: (roomId: string) => PendingRingCall | null;
+  forUuid: (uuid: string) => PendingRingCall | null;
   expire: (now?: number) => PendingRingCall[];
   forget: (roomId: string) => void;
   watch: (handler: (call: PendingRingCall) => void) => () => void;
@@ -44,30 +45,23 @@ export const createPendingRingCalls = (): PendingRingCalls => {
     return dead;
   };
 
+  const keep = (call: PendingRingCall): PendingRingCall => {
+    byRoom.set(call.roomId, call);
+    for (const watcher of watchers) watcher(call);
+    return call;
+  };
+
   return {
     remember(payload, now = Date.now()) {
       const call = pendingRingCallOf(payload);
-      if (!call || !live(call, now)) return null;
-      byRoom.set(call.roomId, call);
-      for (const watcher of watchers) watcher(call);
-      return call;
+      return call && live(call, now) ? keep(call) : null;
     },
-    forRoom(roomId, now = Date.now()) {
-      const call = byRoom.get(roomId);
-      if (!call) return null;
-      if (live(call, now)) return call;
-      byRoom.delete(roomId);
-      return null;
+    recall(payload) {
+      const call = pendingRingCallOf(payload);
+      return call ? keep(call) : null;
     },
-    forUuid(uuid, now = Date.now()) {
-      for (const call of byRoom.values()) {
-        if (call.uuid !== uuid) continue;
-        if (live(call, now)) return call;
-        byRoom.delete(call.roomId);
-        return null;
-      }
-      return null;
-    },
+    forRoom: (roomId) => byRoom.get(roomId) ?? null,
+    forUuid: (uuid) => [...byRoom.values()].find((call) => call.uuid === uuid) ?? null,
     expire,
     forget(roomId) {
       byRoom.delete(roomId);

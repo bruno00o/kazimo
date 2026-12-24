@@ -18,6 +18,7 @@ import {
   type StoreDirs,
   storeNamesOf,
 } from "./store";
+import { createSyncLink, type SyncLink } from "./sync-link";
 
 const MAIN_PROCESS_HOLDER = "main-app";
 
@@ -54,6 +55,7 @@ export const purgeMatrixStores = (): Promise<string[]> => purgeStores(expoDirs()
 export type MatrixHandle = {
   client: ClientLike;
   sync: SyncServiceLike;
+  link: SyncLink;
   paths: SessionPaths;
   stop: () => Promise<void>;
 };
@@ -109,19 +111,23 @@ export const startMatrix = async (
   }
   const client = await builder.build();
   await client.restoreSession(restored);
+  const sync = await client.syncService().withOfflineMode().finish();
+  const link = createSyncLink(client, sync);
   const authWatch = client.setDelegate({
-    didReceiveAuthError: () => defer(options.watchers.onAuthError),
+    didReceiveAuthError: () =>
+      defer(() => {
+        void link.stop();
+        options.watchers.onAuthError();
+      }),
     onBackgroundTaskErrorReport: () => {},
   });
-  const sync = await client.syncService().finish();
-  await sync.start();
-  return {
-    client,
-    sync,
-    paths,
-    stop: async () => {
-      authWatch?.cancel();
-      await sync.stop().catch(() => {});
-    },
+  const stop = async () => {
+    authWatch?.cancel();
+    await link.stop();
   };
+  await link.start().catch(async (error) => {
+    await stop();
+    throw error;
+  });
+  return { client, sync, link, paths, stop };
 };

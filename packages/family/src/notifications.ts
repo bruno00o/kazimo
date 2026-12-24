@@ -57,6 +57,13 @@ export const notificationPermissionUndecided = async (): Promise<boolean> => {
   return current !== null && !current.granted && current.canAskAgain;
 };
 
+export const notificationsAllowed = async (): Promise<boolean> => {
+  const module = await notifications();
+  if (!module) return false;
+  const current = await module.getPermissionsAsync().catch(() => null);
+  return current?.granted ?? false;
+};
+
 export const requestNotificationPermission = async (): Promise<boolean> => {
   const module = await notifications();
   if (!module) return false;
@@ -104,14 +111,15 @@ export const watchNotificationTaps = (onRoom: (roomId: string) => void): (() => 
   let subscription: NotificationSubscription | null = null;
   let stopped = false;
 
-  const deliver = (response: unknown) => {
-    const roomId = roomIdOfNotificationResponse(response);
-    if (roomId) onRoom(roomId);
-  };
-
   void notifications()
     .then((module) => {
       if (!module || stopped) return;
+      const deliver = (response: unknown) => {
+        const roomId = roomIdOfNotificationResponse(response);
+        if (!roomId) return;
+        onRoom(roomId);
+        void module.clearLastNotificationResponseAsync().catch(() => undefined);
+      };
       subscription = module.addNotificationResponseReceivedListener(deliver);
       void module
         .getLastNotificationResponseAsync()

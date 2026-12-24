@@ -11,6 +11,7 @@ import {
   resetEncryption,
   type SecurityPrompt,
   submitRecoveryKey,
+  type UnlockFailure,
 } from "./e2ee";
 import { appStrings } from "./i18n";
 import { canUsePasteboard, copySecret, pasteText } from "./pasteboard";
@@ -109,11 +110,11 @@ function EnterKey({
 }) {
   const [key, setKey] = useState("");
   const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<UnlockFailure | null>(null);
 
   const change = useCallback((next: string) => {
     setKey(next);
-    setFailed(false);
+    setFailure(null);
   }, []);
 
   const paste = useCallback(() => {
@@ -127,13 +128,13 @@ function EnterKey({
   const unlock = useCallback(async () => {
     if (pending || !key.trim()) return;
     setPending(true);
-    setFailed(false);
-    const unlocked = await submitRecoveryKey(client, key);
-    if (unlocked) {
+    setFailure(null);
+    const outcome = await submitRecoveryKey(client, key);
+    if (outcome === "unlocked") {
       onDone(true);
       return;
     }
-    setFailed(true);
+    setFailure(outcome);
     setPending(false);
   }, [client, key, onDone, pending]);
 
@@ -147,12 +148,13 @@ function EnterKey({
   return (
     <EnterKeyView
       value={key}
-      failed={failed}
+      failure={failure}
       pending={pending}
       canPaste={canUsePasteboard}
       onChange={change}
       onPaste={paste}
       onUnlock={() => void unlock()}
+      onLater={() => onDone(false)}
       onLost={lost}
     />
   );

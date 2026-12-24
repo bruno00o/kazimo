@@ -12,17 +12,29 @@ import { AudioSession, LiveKitRoom, VideoTrack } from "@livekit/react-native";
 import type { ClientLike } from "@unomed/react-native-matrix-sdk";
 import { ConnectionState, type Participant, Room, Track } from "livekit-client";
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, StyleSheet } from "react-native";
-import { joinRtc, leaveRtc, leaveWhenJoinSettles, rtcFocusUrl, type SfuToken, sfuToken } from "./call";
+import { Linking, Platform, StyleSheet } from "react-native";
+import { presencePort, rtcFocusUrl, type SfuToken, sfuToken, someoneElseInCall } from "./call";
 import { CALL_AUDIO_SESSION } from "./call-audio";
 import { createMediaEncryption, type MediaEncryption } from "./call-e2ee";
 import { startCallKeys } from "./call-key-channel";
+import { openKeyDriver } from "./call-key-driver";
 import type { CallKeyChannel } from "./call-keys";
+import { openOutgoing } from "./call-outgoing";
+import { callPresences } from "./call-presence";
+import {
+  aloneLimitOf,
+  type BlockedDevices,
+  type CallEnding,
+  callerIsThere,
+  permissionDenied,
+} from "./call-rules";
 import { visibleRemoteCount } from "./callLayout";
+import { fill } from "./format";
 import { appStrings } from "./i18n";
 import {
   type CallControls,
   type CallLook,
+  type CallNotice,
   CallRingingView,
   CallStageView,
   type CallTile,
@@ -30,11 +42,8 @@ import {
 
 const t = appStrings();
 
-type Load = { kind: "loading" } | { kind: "ready"; token: SfuToken } | { kind: "error"; message: string };
-
 type VideoInputDevice = MediaDeviceInfo & { facing?: string };
 
-const NO_ANSWER_AFTER_MS = 60_000;
 const FRONT_FACING = "front";
 const IOS_SPEAKER_OUTPUT = "force_speaker";
 const IOS_ROUTED_OUTPUT = "default";
@@ -88,6 +97,25 @@ const nextVideoDevice = (
   return opposite ?? devices.find((device) => device.deviceId !== active.deviceId);
 };
 
+const openCallKeys = async (client: ClientLike, roomId: string): Promise<CallKeyChannel | null> => {
+  try {
+    return await startCallKeys(openKeyDriver(client, roomId), roomId, client.session());
+  } catch (error) {
+    console.log("[e2ee] key channel start failed", String(error));
+    return null;
+  }
+};
+
+const openSettings = (): void => {
+  void Linking.openSettings().catch(() => undefined);
+};
+
+const noticeOf = (blocked: BlockedDevices | null, name: string): CallNotice | null => {
+  if (blocked?.microphone) return { text: fill(t.microphoneBlocked, { name }), onSettings: openSettings };
+  if (blocked?.camera) return { text: fill(t.cameraBlocked, { name }), onSettings: openSettings };
+  return null;
+};
+
 const participantName = (participant: Participant): string => participant.name || participant.identity;
 
 const userIdOfIdentity = (identity: string): string => {
@@ -110,22 +138,24 @@ export function CallView({
   roomId,
   identity,
   onLeave,
-  onNoAnswer,
+  onEnd,
 }: {
   client: ClientLike;
   homeserver: string;
   roomId: string;
   identity: CallIdentity;
   onLeave: () => void;
-  onNoAnswer: () => void;
+  onEnd: (ending: CallEnding) => void;
 }) {
-  const [load, setLoad] = useState<Load>({ kind: "loading" });
-  const joined = useRef<Promise<void> | null>(null);
+  const [token, setToken] = useState<SfuToken | null>(null);
   const clientRef = useRef(client);
   clientRef.current = client;
+  const endRef = useRef<((ending: CallEnding) => void) | null>(onEnd);
+  endRef.current = onEnd;
   const channelRef = useRef<CallKeyChannel | null>(null);
   const [encryption] = useState<MediaEncryption>(createMediaEncryption);
   const initialVideo = identity.video;
+  const { outgoing } = identity;
 
   useEffect(() => {
     void startCallAudio(initialVideo).catch(() => {});
@@ -136,55 +166,68 @@ export function CallView({
 
   useEffect(() => () => encryption.dispose(), [encryption]);
 
+  useEffect(
+    () => () => {
+      endRef.current = null;
+    },
+    [],
+  );
+
+  const fail = useCallback((error: unknown) => {
+    console.log("[call] could not start", error instanceof Error ? error.message : String(error));
+    endRef.current?.("failed");
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
+    const caller = clientRef.current;
+    const presence = callPresences.hold(roomId, presencePort(caller, roomId), () => endRef.current?.("over"));
     (async () => {
       try {
         const serviceUrl = await rtcFocusUrl(homeserver);
-        const token = await sfuToken(serviceUrl, clientRef.current, roomId);
+        const token = await sfuToken(serviceUrl, caller, roomId);
         if (cancelled) return;
-        const channel = await startCallKeys(clientRef.current, roomId).catch((error) => {
-          console.log("[e2ee] key channel start failed", String(error));
-          return null;
-        });
+        const channel = await openCallKeys(caller, roomId);
         if (cancelled) {
           channel?.stop();
           return;
         }
-        channelRef.current = channel;
-        const join = joinRtc(clientRef.current, roomId, serviceUrl);
-        joined.current = join;
-        await join;
-        if (cancelled) return;
-        setLoad({ kind: "ready", token });
-      } catch (error) {
-        if (!cancelled) {
-          setLoad({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+        if (!channel) {
+          endRef.current?.("unprotected");
+          return;
         }
+        channelRef.current = channel;
+        if (!outgoing && !(await callerIsThere(async () => cancelled || someoneElseInCall(caller, roomId)))) {
+          endRef.current?.("over");
+          return;
+        }
+        if (cancelled) return;
+        await presence.join(serviceUrl);
+        if (cancelled) return;
+        setToken(token);
+      } catch (error) {
+        if (!cancelled) fail(error);
       }
     })();
     return () => {
       cancelled = true;
       channelRef.current?.stop();
       channelRef.current = null;
-      const join = joined.current;
-      joined.current = null;
-      if (!join) return;
-      const client = clientRef.current;
-      void leaveWhenJoinSettles(join, () => leaveRtc(client, roomId));
+      void presence.release();
     };
-  }, [homeserver, roomId]);
+  }, [homeserver, roomId, outgoing, fail]);
 
-  if (load.kind !== "ready") {
+  if (!token) {
     return (
       <CallRingingView
         name={identity.title}
         look={identity.look}
         video={initialVideo}
-        status={load.kind === "loading" ? t.calling : t.callFailed}
+        status={t.calling}
         since={null}
         selfView={null}
         controls={null}
+        notice={null}
         onHangUp={onLeave}
       />
     );
@@ -192,19 +235,18 @@ export function CallView({
 
   return (
     <LiveKitRoom
-      serverUrl={load.token.url}
-      token={load.token.jwt}
+      serverUrl={token.url}
+      token={token.jwt}
       connect
-      audio
-      video={initialVideo}
       options={encryption.roomOptions}
+      onError={fail}
     >
       <Stage
         identity={identity}
         encryption={encryption}
         channelRef={channelRef}
         onLeave={onLeave}
-        onNoAnswer={onNoAnswer}
+        onEnd={onEnd}
       />
     </LiveKitRoom>
   );
@@ -215,23 +257,52 @@ function Stage({
   encryption,
   channelRef,
   onLeave,
-  onNoAnswer,
+  onEnd,
 }: {
   identity: CallIdentity;
   encryption: MediaEncryption;
   channelRef: RefObject<CallKeyChannel | null>;
   onLeave: () => void;
-  onNoAnswer: () => void;
+  onEnd: (ending: CallEnding) => void;
 }) {
   const state = useConnectionState();
   const room = useRoomContext();
   const [startedAt] = useState(() => Date.now());
   const [answeredAt, setAnsweredAt] = useState<number | null>(null);
 
+  const [blocked, setBlocked] = useState<BlockedDevices | null>(null);
+  const [hungUp] = useState(() => new AbortController());
+  const endRef = useRef<((ending: CallEnding) => void) | null>(onEnd);
+  endRef.current = onEnd;
+  const opened = useRef(false);
+  const startVideo = identity.video;
+
+  useEffect(
+    () => () => {
+      endRef.current = null;
+      hungUp.abort();
+    },
+    [hungUp],
+  );
+
+  useEffect(() => encryption.protect(room, () => endRef.current?.("unprotected")), [encryption, room]);
+
   useEffect(() => {
-    if (state !== ConnectionState.Connected) return;
-    channelRef.current?.attach(encryption.sessionFor(room));
-  }, [state, room, encryption, channelRef]);
+    if (state === ConnectionState.Disconnected && opened.current) endRef.current?.("over");
+    const channel = channelRef.current;
+    if (state !== ConnectionState.Connected || !channel) return;
+    const media = encryption.sessionFor(room);
+    channel.attach(media);
+    if (opened.current) return;
+    opened.current = true;
+    void openOutgoing(() => channel.seal(media), room.localParticipant, startVideo, hungUp.signal)
+      .then(setBlocked)
+      .catch((error) => {
+        console.log("[e2ee] outgoing media not protected", String(error));
+        endRef.current?.("unprotected");
+      });
+  }, [state, room, encryption, channelRef, startVideo, hungUp]);
+
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant();
   const tracks = useTracks([Track.Source.Camera], { onlySubscribed: false });
   const participants = useParticipants();
@@ -252,10 +323,11 @@ function Stage({
   }, [state, remotes.length, answeredAt, onLeave]);
 
   useEffect(() => {
-    if (!identity.outgoing || answeredAt !== null) return;
-    const timer = setTimeout(onNoAnswer, Math.max(0, startedAt + NO_ANSWER_AFTER_MS - Date.now()));
+    if (answeredAt !== null) return;
+    const { afterMs, ending } = aloneLimitOf(identity.outgoing);
+    const timer = setTimeout(() => endRef.current?.(ending), Math.max(0, startedAt + afterMs - Date.now()));
     return () => clearTimeout(timer);
-  }, [identity.outgoing, answeredAt, startedAt, onNoAnswer]);
+  }, [identity.outgoing, answeredAt, startedAt]);
 
   const speakingIdentities = useMemo(
     () => new Set(speaking.map((participant) => participant.identity)),
@@ -287,13 +359,21 @@ function Stage({
     };
   }, [isCameraEnabled]);
 
+  const opening = blocked === null;
+
   const toggleMicrophone = useCallback(() => {
-    void localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled).catch(() => {});
-  }, [localParticipant, isMicrophoneEnabled]);
+    if (opening) return;
+    void permissionDenied(localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled)).then((microphone) =>
+      setBlocked((current) => ({ camera: false, ...current, microphone })),
+    );
+  }, [opening, localParticipant, isMicrophoneEnabled]);
 
   const toggleCamera = useCallback(() => {
-    void localParticipant.setCameraEnabled(!isCameraEnabled).catch(() => {});
-  }, [localParticipant, isCameraEnabled]);
+    if (opening) return;
+    void permissionDenied(localParticipant.setCameraEnabled(!isCameraEnabled)).then((camera) =>
+      setBlocked((current) => ({ microphone: false, ...current, camera })),
+    );
+  }, [opening, localParticipant, isCameraEnabled]);
 
   const flipCamera = useCallback(() => {
     if (switchingCamera.current) return;
@@ -326,6 +406,8 @@ function Stage({
     onSpeaker: toggleSpeaker,
   };
 
+  const notice = noticeOf(blocked, identity.title);
+
   const tileOf = (participant: Participant): CallTile => {
     const track = cameraTrack(participant);
     return {
@@ -355,6 +437,7 @@ function Stage({
         since={startedAt}
         selfView={selfView}
         controls={controls}
+        notice={notice}
         onHangUp={onLeave}
       />
     );
@@ -375,6 +458,7 @@ function Stage({
       group={group}
       selfView={selfView}
       controls={controls}
+      notice={notice}
       onHangUp={onLeave}
     />
   );

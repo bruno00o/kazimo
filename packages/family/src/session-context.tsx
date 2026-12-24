@@ -10,20 +10,22 @@ import {
   signOut as revokeAndForget,
   type StoredSession,
 } from "./auth";
+import { presencePort } from "./call";
+import { callPresences } from "./call-presence";
+import { type CallScreens, createCallScreens } from "./call-screens";
 import { type CallCenter, startCallCenter } from "./calls";
 import {
   assessSecurity,
   backupExistsOnServerRaw,
-  clearSecurityDone,
-  isRecoveryEnabled,
-  isSecurityDone,
-  markSecurityDone,
+  clearRecoveryDraft,
   SECURITY_READY,
   type Security,
 } from "./e2ee";
 import { readEnv } from "./env";
+import { useForeground } from "./foreground";
 import { UnauthorizedError } from "./http";
 import { appStrings } from "./i18n";
+import { launchScreenOf, type Primer } from "./launch-screen";
 import { type MatrixHandle, purgeMatrixStores, startMatrix } from "./matrix";
 import {
   notificationPermissionUndecided,
@@ -34,13 +36,14 @@ import {
 } from "./notifications";
 import { clearNseCredentials, nseCredentialsOf, publishNseCredentials, refreshNseAccessToken } from "./nse";
 import { pendingRingCalls } from "./pending-calls";
-import { forgetMessagePusher, registerMessagePusher } from "./pusher";
+import { registerMessagePusher } from "./pusher";
 import { publishVoipToken, startVoipRings } from "./pushkit";
 import { SecurityGate } from "./SecurityGate";
 import { SignIn } from "./SignIn";
 import { ConnectionErrorView, LaunchView } from "./screens/launch";
 import { NotificationsPrimerView } from "./screens/notifications-primer";
 import { endSession, type Identity, setDeviceName, whoami } from "./session";
+import type { SyncLink } from "./sync-link";
 
 const t = appStrings();
 
@@ -51,10 +54,11 @@ const LOGOUT_ERROR_NAME = "TokenRefreshLogoutError";
 type Session = {
   client: ClientLike;
   sync: SyncServiceLike;
+  link: SyncLink;
   homeserver: string;
   identity: Identity;
   center: CallCenter | null;
-  registerCallDismiss: (roomId: string, dismiss: () => void) => () => void;
+  registerCallScreen: CallScreens["register"];
   signOut: () => Promise<void>;
 };
 
@@ -148,8 +152,6 @@ const connect = async (credentials: Credentials, onAuthError: () => void): Promi
   });
 };
 
-type Primer = "checking" | "ask" | "settled";
-
 export function SessionProvider({
   children,
   frameName,
@@ -162,18 +164,20 @@ export function SessionProvider({
   const [center, setCenter] = useState<CallCenter | null>(null);
   const [securityDismissed, setSecurityDismissed] = useState(false);
   const [tappedRoomId, setTappedRoomId] = useState<string | null>(null);
-  const [answeredRoomId, setAnsweredRoomId] = useState<string | null>(null);
   const [primer, setPrimer] = useState<Primer>("checking");
   const [primerName, setPrimerName] = useState<string | null>(null);
-  const dismissers = useRef(new Map<string, () => void>());
+  const [callAnswered, setCallAnswered] = useState(false);
+  const routerRef = useRef(router);
+  routerRef.current = router;
+  const [callScreens] = useState(() =>
+    createCallScreens(({ roomId, fromFrame }) =>
+      routerRef.current.push({
+        pathname: "/call/[roomId]",
+        params: fromFrame ? { roomId, video: "1" } : { roomId },
+      }),
+    ),
+  );
   const activeHandle = useRef<MatrixHandle | null>(null);
-
-  const registerCallDismiss = useCallback((roomId: string, dismiss: () => void) => {
-    dismissers.current.set(roomId, dismiss);
-    return () => {
-      if (dismissers.current.get(roomId) === dismiss) dismissers.current.delete(roomId);
-    };
-  }, []);
 
   const abandonSession = useCallback(() => {
     const handle = activeHandle.current;
@@ -183,16 +187,16 @@ export function SessionProvider({
       .then(() => purgeMatrixStores())
       .catch(() => undefined);
     void clearSession().catch(() => undefined);
-    void clearSecurityDone().catch(() => undefined);
     void clearNseCredentials().catch(() => undefined);
-    forgetMessagePusher();
     setSecurityDismissed(false);
     setPrimer("checking");
+    setCallAnswered(false);
     setPhase({ kind: "signedOut" });
   }, []);
 
   const finishSecurity = useCallback((completed: boolean) => {
-    if (completed) void markSecurityDone().catch(() => undefined);
+    const owner = activeHandle.current?.client.userId();
+    if (completed && owner) void clearRecoveryDraft(owner).catch(() => undefined);
     setSecurityDismissed(true);
   }, []);
 
@@ -237,13 +241,7 @@ export function SessionProvider({
           await endSession(connected.handle).catch(() => undefined);
           return;
         }
-        const alreadyDone = await isSecurityDone().catch(() => false);
-        const recovered = alreadyDone
-          ? await isRecoveryEnabled(connected.handle.client).catch(() => true)
-          : false;
-        const security = recovered
-          ? SECURITY_READY
-          : await assessSecurity(connected.handle.client).catch(() => SECURITY_READY);
+        const security = await assessSecurity(connected.handle.client).catch(() => SECURITY_READY);
         if (cancelled) {
           await endSession(connected.handle).catch(() => undefined);
           return;
@@ -270,7 +268,16 @@ export function SessionProvider({
   const client = handle?.client ?? null;
   const deviceId = phase.kind === "ready" ? phase.connected.identity.deviceId : "";
   const homeserver = phase.kind === "ready" ? phase.connected.homeserver : "";
-  const routable = phase.kind === "ready" && (phase.security.state === "ready" || securityDismissed);
+  const screen =
+    phase.kind === "ready"
+      ? launchScreenOf({
+          securityOpen: phase.security.state !== "ready" && !securityDismissed,
+          primer,
+          callAnswered,
+        })
+      : null;
+  const unlocked = screen !== null && screen !== "security";
+  const appShown = screen === "app";
 
   const signOut = useCallback(async () => {
     if (handle) await endSession(handle).catch(() => undefined);
@@ -278,11 +285,10 @@ export function SessionProvider({
     const stored = await loadSession().catch(() => null);
     if (stored) await revokeAndForget(stored).catch(() => undefined);
     await purgeMatrixStores().catch(() => undefined);
-    await clearSecurityDone().catch(() => undefined);
     await clearNseCredentials().catch(() => undefined);
-    forgetMessagePusher();
     setSecurityDismissed(false);
     setPrimer("checking");
+    setCallAnswered(false);
     setPhase({ kind: "signedOut" });
   }, [handle]);
 
@@ -294,7 +300,7 @@ export function SessionProvider({
   }, [client, deviceId]);
 
   useEffect(() => {
-    if (!routable || primer !== "checking") return;
+    if (!unlocked || primer !== "checking") return;
     let cancelled = false;
     void notificationPermissionUndecided()
       .catch(() => false)
@@ -304,7 +310,7 @@ export function SessionProvider({
     return () => {
       cancelled = true;
     };
-  }, [routable, primer]);
+  }, [unlocked, primer]);
 
   useEffect(() => {
     if (primer !== "ask" || !client || !frameName) return;
@@ -319,31 +325,42 @@ export function SessionProvider({
     };
   }, [primer, client, frameName]);
 
-  const answerPrimer = useCallback((allow: boolean) => {
-    setPrimer("settled");
-    if (allow) void requestNotificationPermission().catch(() => undefined);
-  }, []);
-
-  useEffect(() => {
-    if (!routable || !client || !homeserver) return;
+  const publishPusher = useCallback(() => {
+    if (!unlocked || !client || !homeserver) return;
     void registerMessagePusher(client, homeserver, DEVICE_DISPLAY_NAME, t).catch((error) =>
       console.error("message pusher failed", error),
     );
-  }, [routable, client, homeserver]);
+  }, [unlocked, client, homeserver]);
+
+  useEffect(publishPusher, [publishPusher]);
+
+  useForeground(
+    useCallback(() => {
+      handle?.link.wake();
+      publishPusher();
+    }, [handle, publishPusher]),
+  );
+
+  const answerPrimer = useCallback(
+    (allow: boolean) => {
+      setPrimer("settled");
+      if (allow)
+        void requestNotificationPermission()
+          .then(publishPusher)
+          .catch(() => undefined);
+    },
+    [publishPusher],
+  );
 
   useEffect(() => watchNotificationTaps(setTappedRoomId), []);
 
   useEffect(() => {
-    if (!routable || !tappedRoomId) return;
+    if (!appShown || !tappedRoomId) return;
     setTappedRoomId(null);
     router.push({ pathname: "/chat/[roomId]", params: { roomId: tappedRoomId } });
-  }, [routable, tappedRoomId, router]);
+  }, [appShown, tappedRoomId, router]);
 
-  useEffect(() => {
-    if (!routable || !answeredRoomId) return;
-    setAnsweredRoomId(null);
-    router.push({ pathname: "/call/[roomId]", params: { roomId: answeredRoomId } });
-  }, [routable, answeredRoomId, router]);
+  useEffect(() => callScreens.setRoutable(appShown), [callScreens, appShown]);
 
   useEffect(() => {
     if (!client) return;
@@ -352,11 +369,15 @@ export function SessionProvider({
     void startCallCenter(
       client,
       {
-        onAnswer: (incoming) => setAnsweredRoomId(incoming.roomId),
-        onRemoteEnd: (roomId) => dismissers.current.get(roomId)?.(),
+        onAnswer: (call, fromFrame) => {
+          setCallAnswered(true);
+          callScreens.answer(call, fromFrame);
+        },
+        onRemoteEnd: callScreens.close,
         onMissed: (missed) => {
           void notifyMissedCall(t, missed);
         },
+        onOwnPresence: (roomId) => void callPresences.forgetStale(roomId, presencePort(client, roomId)),
       },
       t,
       pendingRingCalls,
@@ -373,7 +394,7 @@ export function SessionProvider({
       started?.stop();
       setCenter(null);
     };
-  }, [client]);
+  }, [client, callScreens]);
 
   if (phase.kind === "loading" || phase.kind === "connecting") return <LaunchView />;
   if (phase.kind === "signedOut") {
@@ -392,13 +413,13 @@ export function SessionProvider({
       />
     );
   }
-  if (phase.security.state !== "ready" && !securityDismissed) {
+  if (screen === "security" && phase.security.state !== "ready") {
     return (
       <SecurityGate client={phase.connected.handle.client} prompt={phase.security} onDone={finishSecurity} />
     );
   }
-  if (primer === "checking") return <LaunchView />;
-  if (primer === "ask") {
+  if (screen === "launch") return <LaunchView />;
+  if (screen === "primer") {
     return (
       <NotificationsPrimerView
         frameName={primerName}
@@ -413,10 +434,11 @@ export function SessionProvider({
       value={{
         client: phase.connected.handle.client,
         sync: phase.connected.handle.sync,
+        link: phase.connected.handle.link,
         homeserver: phase.connected.homeserver,
         identity: phase.connected.identity,
         center,
-        registerCallDismiss,
+        registerCallScreen: callScreens.register,
         signOut,
       }}
     >

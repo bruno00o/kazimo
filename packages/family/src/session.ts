@@ -240,16 +240,3 @@ export const setRoomMuted = async (client: ClientLike, roomId: string, muted: bo
 export const leaveConversation = async (client: ClientLike, roomId: string): Promise<void> => {
   await client.getRoom(roomId)?.leave();
 };
-
-export const watchConnectivity = async (
-  sync: SyncServiceLike,
-  onChange: (offline: boolean) => void,
-): Promise<() => void> => {
-  const module = await sdk();
-  const handle = sync.state({
-    onUpdate: (state) => onChange(state === module.SyncServiceState.Offline),
-  });
-  return () => handle.cancel();
-};
-
-export const reconnect = (sync: SyncServiceLike): Promise<void> => sync.start();

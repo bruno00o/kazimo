@@ -6,8 +6,9 @@ mock.module("expo-localization", () => ({
 }));
 
 const { stringsFor } = await import("./i18n");
-const { notifyUrlOf, PUSHER_APP_ID, PUSHER_FORMAT, pusherBodyOf, pusherFingerprintOf, setPusher } =
-  await import("./pusher");
+const { notifyUrlOf, PUSHER_APP_ID, PUSHER_FORMAT, publishPusher, pusherBodyOf, setPusher } = await import(
+  "./pusher"
+);
 
 const HOMESERVER = "https://matrix.example.org";
 const GATEWAY = "https://push.example.org";
@@ -80,22 +81,6 @@ describe("pusher body", () => {
   });
 });
 
-describe("fingerprint", () => {
-  test("changes with the token, the gateway and the homeserver", () => {
-    const base = pusherFingerprintOf(HOMESERVER, GATEWAY, PUSHKEY);
-    expect(pusherFingerprintOf(HOMESERVER, GATEWAY, PUSHKEY)).toBe(base);
-    expect(pusherFingerprintOf(HOMESERVER, GATEWAY, "other")).not.toBe(base);
-    expect(pusherFingerprintOf(HOMESERVER, "https://other.example.org", PUSHKEY)).not.toBe(base);
-    expect(pusherFingerprintOf("https://other.example.org", GATEWAY, PUSHKEY)).not.toBe(base);
-  });
-
-  test("ignores a trailing slash on the gateway", () => {
-    expect(pusherFingerprintOf(HOMESERVER, `${GATEWAY}/`, PUSHKEY)).toBe(
-      pusherFingerprintOf(HOMESERVER, GATEWAY, PUSHKEY),
-    );
-  });
-});
-
 describe("set pusher", () => {
   const body = pusherBodyOf({ gateway: GATEWAY, pushkey: PUSHKEY, deviceName: "Kazimo", strings });
 
@@ -110,5 +95,46 @@ describe("set pusher", () => {
   test("raises when the homeserver refuses", async () => {
     responses = [new Response(null, { status: 400 })];
     expect(setPusher(fakeClient("token"), HOMESERVER, body)).rejects.toThrow("pushers/set 400");
+  });
+});
+
+describe("publish pusher", () => {
+  const body = pusherBodyOf({ gateway: GATEWAY, pushkey: PUSHKEY, deviceName: "Kazimo", strings });
+  const { append: _, ...held } = body;
+  const asServed = { ...held, profile_tag: "", "org.matrix.msc3881.enabled": true };
+
+  const publish = async (pushers: unknown[]) => {
+    responses = [Response.json({ pushers })];
+    await publishPusher(fakeClient("token"), HOMESERVER, body);
+    return calls.map((call) => `${call.init?.method ?? "GET"} ${call.url.slice(HOMESERVER.length)}`);
+  };
+
+  const READ = "GET /_matrix/client/v3/pushers";
+  const WRITE = "POST /_matrix/client/v3/pushers/set";
+
+  test("writes nothing when the server already holds it", async () => {
+    expect(await publish([{ ...asServed, pushkey: "tablet" }, asServed])).toEqual([READ]);
+  });
+
+  test("subscribes again when the server lost it", async () => {
+    expect(await publish([])).toEqual([READ, WRITE]);
+    expect(JSON.parse(String(calls[1]?.init?.body))).toEqual(body);
+  });
+
+  test("subscribes again after a new token, gateway or language", async () => {
+    expect(await publish([{ ...asServed, pushkey: "older" }])).toEqual([READ, WRITE]);
+    calls = [];
+    expect(await publish([{ ...asServed, data: { ...held.data, url: "https://old.example.org" } }])).toEqual([
+      READ,
+      WRITE,
+    ]);
+    calls = [];
+    expect(await publish([{ ...asServed, lang: "xx" }])).toEqual([READ, WRITE]);
+  });
+
+  test("writes nothing when the server could not be read", async () => {
+    responses = [new Response(null, { status: 502 })];
+    await expect(publishPusher(fakeClient("token"), HOMESERVER, body)).rejects.toThrow("pushers 502");
+    expect(calls).toHaveLength(1);
   });
 });

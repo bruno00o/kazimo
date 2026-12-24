@@ -22,6 +22,7 @@ const CONTENT_MSG_LIKE = "MsgLike";
 const MSG_LIKE_MESSAGE = "Message";
 const MESSAGE_IMAGE = "Image";
 const TEXT_MESSAGE_TAGS = new Set(["Text", "Emote", "Notice"]);
+const UNSUPPORTED_KIND_TAGS = new Set(["UnableToDecrypt", "Sticker", "Poll", "LiveLocation"]);
 const SEND_STATE_NOT_SENT_YET = "NotSentYet";
 const SEND_STATE_SENDING_FAILED = "SendingFailed";
 
@@ -58,6 +59,7 @@ export type ChatItem =
       caption: string | null;
     } & Identity &
       Ownership)
+  | ({ kind: "unsupported" } & Identity & Ownership)
   | { kind: "dayMarker"; id: string; timestamp: number };
 
 export type ChatMessage =
@@ -69,7 +71,8 @@ export type ChatMessage =
       height: number | null;
       blurhash: string | null;
       caption: string | null;
-    };
+    }
+  | { kind: "unsupported" };
 
 export type TimelineEntry = {
   id: string;
@@ -98,12 +101,14 @@ const callOf = (value: unknown, method: string): string | null => {
   }
 };
 
+const UNSUPPORTED: ChatMessage = { kind: "unsupported" };
+
+const msgLikeKindOf = (content: unknown): unknown =>
+  tagOf(content) === CONTENT_MSG_LIKE ? asRecord(innerOf(content)?.content)?.kind : null;
+
 const messageContentOf = (content: unknown): Record<string, unknown> | null => {
-  if (tagOf(content) !== CONTENT_MSG_LIKE) return null;
-  const msgLike = innerOf(content)?.content;
-  const kind = asRecord(msgLike)?.kind;
-  if (tagOf(kind) !== MSG_LIKE_MESSAGE) return null;
-  return asRecord(innerOf(kind)?.content);
+  const kind = msgLikeKindOf(content);
+  return tagOf(kind) === MSG_LIKE_MESSAGE ? asRecord(innerOf(kind)?.content) : null;
 };
 
 const imageContentOf = (content: unknown): Record<string, unknown> | null => {
@@ -128,6 +133,7 @@ const imageMessageOf = (image: Record<string, unknown>): ChatMessage | null => {
 };
 
 export const bodyOf = (content: unknown): ChatMessage | null => {
+  if (UNSUPPORTED_KIND_TAGS.has(tagOf(msgLikeKindOf(content)) ?? "")) return UNSUPPORTED;
   const message = messageContentOf(content);
   if (message === null) return null;
   const tag = tagOf(message.msgType);
@@ -136,9 +142,8 @@ export const bodyOf = (content: unknown): ChatMessage | null => {
     const body = stringOrNull(message.body);
     return body === null ? null : { kind: "text", body };
   }
-  if (tag !== MESSAGE_IMAGE) return null;
-  const image = imageContentOf(content);
-  return image === null ? null : imageMessageOf(image);
+  const image = tag === MESSAGE_IMAGE ? imageContentOf(content) : null;
+  return image === null ? UNSUPPORTED : (imageMessageOf(image) ?? UNSUPPORTED);
 };
 
 export const mediaSourceJsonOf = (content: unknown): string | null => {
@@ -149,7 +154,7 @@ export const mediaSourceJsonOf = (content: unknown): string | null => {
 export const sendStateOf = (value: unknown): SendState => {
   const tag = tagOf(value);
   if (tag === SEND_STATE_NOT_SENT_YET) return "pending";
-  if (tag === SEND_STATE_SENDING_FAILED) return "failed";
+  if (tag === SEND_STATE_SENDING_FAILED) return innerOf(value)?.isRecoverable === true ? "pending" : "failed";
   return "sent";
 };
 
@@ -258,6 +263,12 @@ export const chatItemsOf = (
       markedDays.add(day);
       items.push({ kind: "dayMarker", id: `${DAY_MARKER_ID_PREFIX}${day}`, timestamp: entry.timestamp });
     }
+    const last = items.at(-1);
+    const repeatsNotShown =
+      entry.message.kind === "unsupported" &&
+      last?.kind === "unsupported" &&
+      last.senderId === entry.senderId;
+    if (repeatsNotShown) items.pop();
     items.push({
       ...entry.message,
       id: entry.id,
@@ -298,6 +309,7 @@ export const uploadPathOf = (uri: string): string => uri.replace(/^file:\/\//, "
 
 export type TimelineSource = {
   items: () => ChatItem[];
+  settled: () => boolean;
   subscribe: (listener: () => void) => () => void;
   subscribeTyping: (listener: (names: string[]) => void) => () => void;
   loadOlder: () => Promise<boolean>;
@@ -359,6 +371,11 @@ export const openTimeline = async (
   let raw: TimelineItemLike[] = [];
   let cached: ChatItem[] = [];
   let acknowledged: string | null = null;
+  let firstPageSettled = false;
+
+  const announce = () => {
+    for (const listener of listeners) listener();
+  };
 
   const nameOf = (userId: string) => names.get(userId) ?? localpartOf(userId);
 
@@ -390,7 +407,7 @@ export const openTimeline = async (
       }
     }
     cached = chatItemsOf(entries, myUserId, readSetOf(entries));
-    for (const listener of listeners) listener();
+    announce();
   };
 
   const handle: TaskHandleLike = await timeline.addListener({
@@ -407,10 +424,20 @@ export const openTimeline = async (
     },
   });
 
-  await timeline.paginateBackwards(pageSize);
+  const firstPage = timeline
+    .paginateBackwards(pageSize)
+    .then(
+      () => undefined,
+      () => undefined,
+    )
+    .then(() => {
+      firstPageSettled = true;
+      announce();
+    });
 
   return {
     items: () => cached,
+    settled: () => firstPageSettled || cached.length > 0,
     subscribe(listener) {
       listeners.add(listener);
       return () => {
@@ -424,6 +451,7 @@ export const openTimeline = async (
       };
     },
     async loadOlder() {
+      await firstPage;
       const hitStart = await timeline.paginateBackwards(pageSize);
       return !hitStart;
     },

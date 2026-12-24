@@ -4,6 +4,7 @@ import {
   CONTROL_EVENT_TYPE,
   contactOf,
   contactStateKeyOf,
+  controlAdminsOf,
   FRAME_EVENT_TYPE,
   type FrameContact,
   type FrameLanguage,
@@ -12,6 +13,8 @@ import {
   frameSettingsWith,
   frameStatusOf,
   isRoomId,
+  type RoomAuthority,
+  roomCreatorsOf,
   SETTINGS_EVENT_TYPE,
   SETTINGS_STATE_KEY,
 } from "@kazimo/shared";
@@ -31,6 +34,9 @@ export type FrameAdmins = { admins: FrameAdmin[]; myLevel: number };
 
 const CREATE_EVENT_TYPE = "m.room.create";
 const POWER_LEVELS_EVENT_TYPE = "m.room.power_levels";
+const MEMBER_EVENT_TYPE = "m.room.member";
+const PRESENT_MEMBERSHIPS: readonly unknown[] = ["join", "invite"];
+const CREATOR_POWER_LEVEL = Number.POSITIVE_INFINITY;
 const DEFAULT_POWER_LEVEL = 0;
 const CONTROL_MARKER_STATE_KEY = "";
 const REMOVED_CONTACT_CONTENT = {};
@@ -116,7 +122,7 @@ const roomState = async (client: ClientLike, roomId: string): Promise<unknown> =
 const stateEventUrl = (client: ClientLike, roomId: string, eventType: string, stateKey: string): string =>
   `${csApiBase(client)}/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/state/${encodeURIComponent(eventType)}/${encodeURIComponent(stateKey)}`;
 
-const existingRoomStateContent = async (
+export const existingRoomStateContent = async (
   client: ClientLike,
   roomId: string,
   eventType: string,
@@ -225,17 +231,37 @@ export const powerLevelOf = (content: unknown, userId: string): number => {
   return typeof current.users_default === "number" ? current.users_default : DEFAULT_POWER_LEVEL;
 };
 
-export const adminsOf = (content: unknown, frameUserId: string, me: string): FrameAdmin[] =>
-  Object.entries(asRecord(asRecord(content)?.users) ?? {})
-    .flatMap(([userId, level]) =>
-      typeof level === "number" &&
-      level >= CONTROL_ADMIN_POWER_LEVEL &&
-      userId !== frameUserId &&
-      USER_ID.test(userId)
-        ? [{ userId, level, isSelf: userId === me }]
-        : [],
+const authorityOf = (events: readonly StateEvent[]): RoomAuthority => {
+  const stateOf = (type: string) => events.find((event) => event.type === type && event.stateKey === "");
+  const create = stateOf(CREATE_EVENT_TYPE);
+  return {
+    creatorId: create?.sender || null,
+    createContent: create?.content,
+    powerLevels: stateOf(POWER_LEVELS_EVENT_TYPE)?.content,
+  };
+};
+
+const presentMembersOf = (events: readonly StateEvent[]): string[] =>
+  events
+    .filter(
+      (event) =>
+        event.type === MEMBER_EVENT_TYPE &&
+        PRESENT_MEMBERSHIPS.includes(asRecord(event.content)?.membership) &&
+        USER_ID.test(event.stateKey),
     )
+    .map((event) => event.stateKey);
+
+export const adminsOf = (payload: unknown, frameUserId: string, me: string): FrameAdmins => {
+  const events = stateEventsOf(payload);
+  const authority = authorityOf(events);
+  const creators = roomCreatorsOf(authority);
+  const levelOf = (userId: string) =>
+    creators.has(userId) ? CREATOR_POWER_LEVEL : powerLevelOf(authority.powerLevels, userId);
+  const admins = controlAdminsOf(authority, presentMembersOf(events), frameUserId)
+    .map((userId) => ({ userId, level: levelOf(userId), isSelf: userId === me }))
     .sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || a.userId.localeCompare(b.userId));
+  return { admins, myLevel: levelOf(me) };
+};
 
 export const canDemote = (admin: FrameAdmin, myLevel: number): boolean =>
   admin.isSelf || myLevel > admin.level;
@@ -272,6 +298,8 @@ export const promoteAdmin = async (
   await inviteUser(client, controlRoomId, userId).catch((error) =>
     console.error("control invite failed", error),
   );
+  const authority = authorityOf(stateEventsOf(await roomState(client, controlRoomId)));
+  if (roomCreatorsOf(authority).has(userId)) return;
   const levels = await roomStateContent(client, controlRoomId, POWER_LEVELS_EVENT_TYPE, "");
   await putRoomState(client, controlRoomId, POWER_LEVELS_EVENT_TYPE, "", withAdminPower(levels, userId));
 };
@@ -280,11 +308,7 @@ export const frameAdmins = async (
   client: ClientLike,
   controlRoomId: string,
   frameUserId: string,
-): Promise<FrameAdmins> => {
-  const me = client.userId();
-  const levels = await roomStateContent(client, controlRoomId, POWER_LEVELS_EVENT_TYPE, "");
-  return { admins: adminsOf(levels, frameUserId, me), myLevel: powerLevelOf(levels, me) };
-};
+): Promise<FrameAdmins> => adminsOf(await roomState(client, controlRoomId), frameUserId, client.userId());
 
 export const demoteAdmin = async (
   client: ClientLike,
@@ -292,6 +316,7 @@ export const demoteAdmin = async (
   userId: string,
 ): Promise<void> => {
   const levels = await roomStateContent(client, controlRoomId, POWER_LEVELS_EVENT_TYPE, "");
+  if (asRecord(asRecord(levels)?.users)?.[userId] === undefined) return;
   await putRoomState(client, controlRoomId, POWER_LEVELS_EVENT_TYPE, "", withoutAdminPower(levels, userId));
 };
 

@@ -1,7 +1,9 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CallView } from "../../../src/CallView";
+import { type CallEnding, startsWithVideo } from "../../../src/call-rules";
+import type { CallScreen as CallScreenHandle } from "../../../src/call-screens";
 import { fill } from "../../../src/format";
 import { useFrame } from "../../../src/frame-context";
 import { appStrings } from "../../../src/i18n";
@@ -11,8 +13,20 @@ import { useSession } from "../../../src/session-context";
 
 const t = appStrings();
 
-const AUDIO_ONLY_PARAM = "0";
 const OUTGOING_PARAM = "out";
+
+const endingText = (ending: CallEnding, name: string): { title: string; body: string } => {
+  switch (ending) {
+    case "failed":
+      return { title: t.callFailed, body: t.callFailedBody };
+    case "unprotected":
+      return { title: t.callUnprotectedTitle, body: t.callUnprotectedBody };
+    case "over":
+      return { title: t.callOverTitle, body: fill(t.callOverBody, { name }) };
+    case "unanswered":
+      return { title: fill(t.noAnswerTitle, { name }), body: fill(t.noAnswerBody, { name }) };
+  }
+};
 
 export default function CallScreen() {
   const { roomId, video, direction } = useLocalSearchParams<{
@@ -21,9 +35,9 @@ export default function CallScreen() {
     direction?: string;
   }>();
   const router = useRouter();
-  const { client, homeserver, center, registerCallDismiss } = useSession();
+  const { client, homeserver, center, registerCallScreen } = useSession();
   const frame = useFrame();
-  const [unanswered, setUnanswered] = useState(false);
+  const [ending, setEnding] = useState<CallEnding | null>(null);
   const [otherUserId, setOtherUserId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -39,15 +53,19 @@ export default function CallScreen() {
     };
   }, [client, roomId]);
 
+  const screenRef = useRef<CallScreenHandle | null>(null);
   useEffect(() => {
     if (!roomId) return;
-    return registerCallDismiss(roomId, () => router.back());
-  }, [roomId, registerCallDismiss, router]);
+    const screen = registerCallScreen(roomId, () => router.back());
+    screenRef.current = screen;
+    return screen.unregister;
+  }, [roomId, registerCallScreen, router]);
 
   const room = roomId ? client.getRoom(roomId) : undefined;
   const withFrame = roomId !== undefined && roomId === frame.roomId;
   const title = withFrame && frame.name ? frame.name : (room?.displayName() ?? "");
   const { tintOf } = frame;
+  const [withVideo] = useState(() => startsWithVideo(video, withFrame));
 
   const identity = useMemo(() => {
     const lookOf = (userId: string): CallLook =>
@@ -58,31 +76,38 @@ export default function CallScreen() {
     return {
       title,
       look,
-      video: video !== AUDIO_ONLY_PARAM,
+      video: withVideo,
       outgoing: direction === OUTGOING_PARAM,
       lookOf,
     };
-  }, [title, withFrame, tintOf, otherUserId, roomId, frame.userId, video, direction]);
+  }, [title, withFrame, tintOf, otherUserId, roomId, frame.userId, withVideo, direction]);
+
+  const end = useCallback(
+    (reason: CallEnding) => {
+      if (roomId && screenRef.current?.isCurrent()) center?.hangup(roomId, withFrame);
+      setEnding(reason);
+    },
+    [center, roomId, withFrame],
+  );
 
   const leave = useCallback(() => {
-    if (roomId) center?.hangup(roomId);
+    if (!roomId || !screenRef.current?.isCurrent()) {
+      setEnding("over");
+      return;
+    }
+    center?.hangup(roomId, withFrame);
     router.back();
-  }, [center, roomId, router]);
-
-  const giveUp = useCallback(() => {
-    if (roomId) center?.hangup(roomId);
-    setUnanswered(true);
-  }, [center, roomId]);
+  }, [center, roomId, withFrame, router]);
 
   if (!roomId) return null;
 
   return (
     <>
-      {unanswered ? (
+      {ending ? (
         <CallNoAnswerView
           name={identity.title}
           look={identity.look}
-          body={fill(t.noAnswerBody, { name: identity.title })}
+          {...endingText(ending, identity.title)}
           note={null}
           onMessage={() => router.replace({ pathname: "/chat/[roomId]", params: { roomId } })}
           onClose={() => router.back()}
@@ -94,7 +119,7 @@ export default function CallScreen() {
           roomId={roomId}
           identity={identity}
           onLeave={leave}
-          onNoAnswer={giveUp}
+          onEnd={end}
         />
       )}
       <StatusBar style="light" />

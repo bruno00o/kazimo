@@ -84,6 +84,7 @@ export function ChatView({
   typing,
   uploading,
   draft,
+  canSend,
   now,
   mediaOf,
   handlers,
@@ -95,6 +96,7 @@ export function ChatView({
   typing: readonly string[];
   uploading: UploadingPhoto | null;
   draft: string;
+  canSend: boolean;
   now: number;
   mediaOf: (mxc: string) => MediaRef;
   handlers: {
@@ -204,7 +206,7 @@ export function ChatView({
           accessibilityLabel={t.attachPhoto}
           style={styles.attach}
           onPress={handlers.onAttach}
-          disabled={uploading !== null}
+          disabled={uploading !== null || !canSend}
         >
           <Icon name="photo" color={color.ink} size={COMPOSER_ICON} />
         </Pressable>
@@ -222,7 +224,9 @@ export function ChatView({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t.send}
-            style={styles.send}
+            accessibilityState={{ disabled: !canSend }}
+            disabled={!canSend}
+            style={[styles.send, !canSend && styles.sendWaiting]}
             onPress={() => {
               haptic.tap();
               handlers.onSend();
@@ -291,6 +295,7 @@ function MessageRow({
       )}
       {item.kind === "text" && <Bubble mine={mine} text={item.body} />}
       {item.kind === "image" && item.caption !== null && <Bubble mine={mine} text={item.caption} />}
+      {item.kind === "unsupported" && <QuietBubble text={t.notShown} />}
     </View>
   );
 
@@ -327,9 +332,12 @@ function MessageRow({
       <View style={item.delivery === "pending" && mine ? { opacity: pendingOpacity } : undefined}>
         {content}
       </View>
-      {showStatus && item.delivery !== "pending" && (
-        <DeliveryLine read={item.delivery === "read"} readerName={readerName} />
-      )}
+      {showStatus &&
+        (item.delivery === "pending" ? (
+          <PendingLine />
+        ) : (
+          <DeliveryLine read={item.delivery === "read"} readerName={readerName} />
+        ))}
     </View>
   );
 }
@@ -340,6 +348,26 @@ function Bubble({ mine, text }: { mine: boolean; text: string }) {
     <View style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs]}>
       <AppText style={mine ? styles.bubbleMineText : undefined} selectable>
         {text}
+      </AppText>
+    </View>
+  );
+}
+
+function QuietBubble({ text }: { text: string }) {
+  const styles = useStyles();
+  return (
+    <View style={[styles.bubble, styles.bubbleQuiet]}>
+      <AppText tone="soft">{text}</AppText>
+    </View>
+  );
+}
+
+function PendingLine() {
+  const styles = useStyles();
+  return (
+    <View style={styles.delivery}>
+      <AppText variant="caption1" tone="soft">
+        {t.sending}
       </AppText>
     </View>
   );
@@ -544,6 +572,10 @@ const useStyles = makeStyles(({ color }) => ({
     borderBottomLeftRadius: radius.tail,
     backgroundColor: color.bubbleTheirs,
   },
+  bubbleQuiet: {
+    borderWidth: 1,
+    borderColor: color.separator,
+  },
   photo: {
     borderRadius: radius.photo,
     borderCurve: "continuous",
@@ -645,6 +677,9 @@ const useStyles = makeStyles(({ color }) => ({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: color.accent,
+  },
+  sendWaiting: {
+    opacity: pendingOpacity,
   },
   viewer: {
     flex: 1,

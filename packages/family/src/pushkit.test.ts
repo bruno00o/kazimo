@@ -1,4 +1,5 @@
-import { describe, expect, mock, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
+import type { ClientLike } from "@unomed/react-native-matrix-sdk";
 
 mock.module("react-native", () => ({
   NativeModules: {},
@@ -6,7 +7,8 @@ mock.module("react-native", () => ({
   TurboModuleRegistry: { get: () => null, getEnforcing: () => ({}) },
 }));
 
-const { awaitVoipToken, ringUpdate, startVoipRings, voipToken } = await import("./pushkit");
+const { awaitVoipToken, publishRingDevice, recallCachedRings, ringUpdate, startVoipRings, voipToken } =
+  await import("./pushkit");
 const { createPendingRingCalls } = await import("./pending-calls");
 
 const PHONE = "PHONE";
@@ -49,6 +51,43 @@ describe("ringUpdate", () => {
   });
 });
 
+describe("publishRingDevice", () => {
+  const realFetch = globalThis.fetch;
+  const client = {
+    session: () => ({ homeserverUrl: "https://matrix.example.org", accessToken: "token" }),
+    userId: () => "@ana:example.org",
+  } as unknown as ClientLike;
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  const publishOver = async (current: Response) => {
+    const writes: { deviceTokens: { deviceId: string }[] }[] = [];
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method !== "PUT") return current;
+      writes.push(JSON.parse(String(init.body)));
+      return Response.json({});
+    }) as typeof fetch;
+    await publishRingDevice(client, "!room:example.org", PHONE, token).catch(() => undefined);
+    return writes.map((write) => write.deviceTokens.map((device) => device.deviceId));
+  };
+
+  test("writes nothing when the room already carries this token", async () => {
+    const device = { deviceId: PHONE, token, updatedAt: 1 };
+    expect(await publishOver(Response.json({ deviceTokens: [device] }))).toEqual([]);
+  });
+
+  test("puts back a token the frame dropped, next to the other devices", async () => {
+    expect(await publishOver(Response.json({ deviceTokens: [tablet] }))).toEqual([[PHONE, "TABLET"]]);
+    expect(await publishOver(new Response("{}", { status: 404 }))).toEqual([[PHONE]]);
+  });
+
+  test("never writes over tokens it could not read", async () => {
+    expect(await publishOver(new Response("{}", { status: 502 }))).toEqual([]);
+  });
+});
+
 describe("voipToken", () => {
   test("no token and no crash where pushkit does not exist", async () => {
     expect(await voipToken()).toBeNull();
@@ -85,6 +124,25 @@ describe("awaitVoipToken", () => {
     const mute = phone((announce) => announce(""));
     expect(await awaitVoipToken(mute.source, 10)).toBeNull();
     expect(mute.listening()).toBe(false);
+  });
+});
+
+describe("recallCachedRings", () => {
+  test("keeps a push that woke the app, even if the app took too long to read it", () => {
+    const pending = createPendingRingCalls();
+    const data = {
+      v: 1,
+      roomId: "!room:kazimo.dev",
+      callId: "11111111-2222-3333-4444-555555555555",
+      callerName: "Vovo",
+      expiresAt: 1_700_000_060,
+    };
+    recallCachedRings(pending, [
+      { name: "RNVoipPushRemoteNotificationsRegisteredEvent", data: token },
+      { name: "RNVoipPushRemoteNotificationReceivedEvent", data },
+    ]);
+    expect(pending.forRoom("!room:kazimo.dev")?.callerName).toBe("Vovo");
+    recallCachedRings(pending, undefined);
   });
 });
 

@@ -43,6 +43,7 @@ export interface Strings {
   unlockBody: string;
   keyLabel: string;
   unlockFailed: string;
+  unlockUnreachable: string;
   paste: string;
   unlock: string;
   unlockLost: string;
@@ -99,6 +100,7 @@ export interface Strings {
   read: string;
   seenBy: string;
   sending: string;
+  notShown: string;
   notSent: string;
   notSentTapToRetry: string;
   retrySend: string;
@@ -120,6 +122,7 @@ export interface Strings {
   calling: string;
   ringing: string;
   callFailed: string;
+  callFailedBody: string;
   micShort: string;
   cameraShort: string;
   speaker: string;
@@ -137,6 +140,12 @@ export interface Strings {
   stateReconnecting: string;
   noAnswerTitle: string;
   noAnswerBody: string;
+  callUnprotectedTitle: string;
+  callUnprotectedBody: string;
+  callOverTitle: string;
+  callOverBody: string;
+  microphoneBlocked: string;
+  cameraBlocked: string;
   sendAMessage: string;
   pairTitle: string;
   pairPoint: string;
@@ -267,6 +276,7 @@ const en: Strings = {
   unlockBody: "Enter the security key you saved on your first phone, in Passwords or Notes.",
   keyLabel: "Security key",
   unlockFailed: "This key does not match. Watch for look-alike characters: o and 0, l and I.",
+  unlockUnreachable: "Kazimo couldn't check your key. Check your internet connection and try again.",
   paste: "Paste",
   unlock: "Unlock",
   unlockLost: "I lost my key",
@@ -327,6 +337,7 @@ const en: Strings = {
   read: "Read",
   seenBy: "Seen by {name}",
   sending: "Sending",
+  notShown: "This message can't be shown here.",
   notSent: "Not sent",
   notSentTapToRetry: "Not sent. Tap to try again.",
   retrySend: "Try again",
@@ -349,6 +360,7 @@ const en: Strings = {
   calling: "Calling",
   ringing: "Ringing",
   callFailed: "The call could not start",
+  callFailedBody: "Check your internet connection, then call again or send a message.",
   micShort: "Mic",
   cameraShort: "Camera",
   speaker: "Speaker",
@@ -366,6 +378,13 @@ const en: Strings = {
   stateReconnecting: "Reconnecting",
   noAnswerTitle: "{name} isn't answering",
   noAnswerBody: "{name} can't pick up right now. Try again a little later, or send a message.",
+  callUnprotectedTitle: "This call was stopped",
+  callUnprotectedBody:
+    "Kazimo couldn't protect this call, and it never makes one that others could listen to. Try again in a moment.",
+  callOverTitle: "The call has ended",
+  callOverBody: "{name} is no longer on the line. Call again or send a message.",
+  microphoneBlocked: "{name} can't hear you: Kazimo isn't allowed to use the microphone.",
+  cameraBlocked: "{name} can't see you: Kazimo isn't allowed to use the camera.",
   sendAMessage: "Send a message",
   pairTitle: "Add a frame",
   pairPoint: "Point at the code shown on the frame",
@@ -503,6 +522,7 @@ const fr: Strings = {
   keyLabel: "Clé de sécurité",
   unlockFailed:
     "Cette clé ne correspond pas. Attention aux caractères qui se ressemblent\u00a0: o et 0, l et I.",
+  unlockUnreachable: "Kazimo n'a pas pu vérifier votre clé. Vérifiez votre connexion Internet et réessayez.",
   paste: "Coller",
   unlock: "Déverrouiller",
   unlockLost: "J'ai perdu ma clé",
@@ -564,6 +584,7 @@ const fr: Strings = {
   read: "Lu",
   seenBy: "Vu par {name}",
   sending: "Envoi",
+  notShown: "Ce message ne peut pas être affiché ici.",
   notSent: "Non envoyé",
   notSentTapToRetry: "Non envoyé. Touchez pour réessayer.",
   retrySend: "Réessayer",
@@ -586,6 +607,7 @@ const fr: Strings = {
   calling: "Appel en cours",
   ringing: "Ça sonne",
   callFailed: "L'appel n'a pas pu démarrer",
+  callFailedBody: "Vérifiez votre connexion à internet, puis rappelez ou envoyez un message.",
   micShort: "Micro",
   cameraShort: "Caméra",
   speaker: "Haut-parleur",
@@ -604,6 +626,13 @@ const fr: Strings = {
   noAnswerTitle: "{name} ne répond pas",
   noAnswerBody:
     "{name} ne peut pas décrocher pour l'instant. Réessayez un peu plus tard ou envoyez un message.",
+  callUnprotectedTitle: "L'appel a été arrêté",
+  callUnprotectedBody:
+    "Kazimo n'a pas pu protéger cet appel, et n'en passe jamais un que d'autres pourraient écouter. Réessayez dans un instant.",
+  callOverTitle: "L'appel est terminé",
+  callOverBody: "{name} n'est plus en ligne. Rappelez ou envoyez un message.",
+  microphoneBlocked: "{name} ne vous entend pas\u00a0: Kazimo n'a pas accès au micro.",
+  cameraBlocked: "{name} ne vous voit pas\u00a0: Kazimo n'a pas accès à la caméra.",
   sendAMessage: "Envoyer un message",
   pairTitle: "Ajouter un cadre",
   pairPoint: "Visez le code affiché sur le cadre",
@@ -740,6 +769,8 @@ const ptPT: Strings = {
     "Introduz a chave de segurança que guardaste no teu primeiro telemóvel, em Palavras-passe ou Notas.",
   keyLabel: "Chave de segurança",
   unlockFailed: "Esta chave não corresponde. Atenção aos caracteres parecidos: o e 0, l e I.",
+  unlockUnreachable:
+    "O Kazimo não conseguiu verificar a tua chave. Verifica a ligação à internet e tenta outra vez.",
   paste: "Colar",
   unlock: "Desbloquear",
   unlockLost: "Perdi a minha chave",
@@ -800,6 +831,7 @@ const ptPT: Strings = {
   read: "Lida",
   seenBy: "Vista por {name}",
   sending: "A enviar",
+  notShown: "Esta mensagem não pode ser mostrada aqui.",
   notSent: "Não enviada",
   notSentTapToRetry: "Não enviada. Toca para tentar novamente.",
   retrySend: "Tentar novamente",
@@ -822,6 +854,7 @@ const ptPT: Strings = {
   calling: "A ligar",
   ringing: "A tocar",
   callFailed: "Não foi possível iniciar a chamada",
+  callFailedBody: "Verifica a ligação à internet e volta a ligar ou envia uma mensagem.",
   micShort: "Micro",
   cameraShort: "Câmara",
   speaker: "Altifalante",
@@ -839,6 +872,13 @@ const ptPT: Strings = {
   stateReconnecting: "A restabelecer a ligação",
   noAnswerTitle: "{name} não atende",
   noAnswerBody: "{name} não pode atender agora. Tenta um pouco mais tarde ou envia uma mensagem.",
+  callUnprotectedTitle: "A chamada foi interrompida",
+  callUnprotectedBody:
+    "O Kazimo não conseguiu proteger esta chamada, e nunca faz uma que outros possam escutar. Tenta outra vez daqui a pouco.",
+  callOverTitle: "A chamada terminou",
+  callOverBody: "{name} já não está em linha. Volta a ligar ou envia uma mensagem.",
+  microphoneBlocked: "{name} não te ouve: o Kazimo não tem acesso ao microfone.",
+  cameraBlocked: "{name} não te vê: o Kazimo não tem acesso à câmara.",
   sendAMessage: "Enviar uma mensagem",
   pairTitle: "Adicionar uma moldura",
   pairPoint: "Aponta para o código mostrado na moldura",
@@ -974,6 +1014,8 @@ const es: Strings = {
   unlockBody: "Introduce la clave de seguridad que guardaste en tu primer móvil, en Contraseñas o Notas.",
   keyLabel: "Clave de seguridad",
   unlockFailed: "Esta clave no coincide. Cuidado con los caracteres parecidos: o y 0, l e I.",
+  unlockUnreachable:
+    "Kazimo no ha podido comprobar tu clave. Revisa tu conexión a internet e inténtalo de nuevo.",
   paste: "Pegar",
   unlock: "Desbloquear",
   unlockLost: "He perdido mi clave",
@@ -1035,6 +1077,7 @@ const es: Strings = {
   read: "Leído",
   seenBy: "Visto por {name}",
   sending: "Enviando",
+  notShown: "Este mensaje no se puede mostrar aquí.",
   notSent: "No enviado",
   notSentTapToRetry: "No enviado. Toca para reintentar.",
   retrySend: "Reintentar",
@@ -1057,6 +1100,7 @@ const es: Strings = {
   calling: "Llamando",
   ringing: "Sonando",
   callFailed: "No se pudo iniciar la llamada",
+  callFailedBody: "Revisa tu conexión a internet y vuelve a llamar o envía un mensaje.",
   micShort: "Micro",
   cameraShort: "Cámara",
   speaker: "Altavoz",
@@ -1074,6 +1118,13 @@ const es: Strings = {
   stateReconnecting: "Reconectando",
   noAnswerTitle: "{name} no contesta",
   noAnswerBody: "{name} no puede contestar ahora. Inténtalo un poco más tarde o envía un mensaje.",
+  callUnprotectedTitle: "La llamada se ha detenido",
+  callUnprotectedBody:
+    "Kazimo no ha podido proteger esta llamada, y nunca hace una que otros puedan escuchar. Inténtalo de nuevo en un momento.",
+  callOverTitle: "La llamada ha terminado",
+  callOverBody: "{name} ya no está en línea. Vuelve a llamar o envía un mensaje.",
+  microphoneBlocked: "{name} no te oye: Kazimo no tiene acceso al micrófono.",
+  cameraBlocked: "{name} no te ve: Kazimo no tiene acceso a la cámara.",
   sendAMessage: "Enviar un mensaje",
   pairTitle: "Añadir un marco",
   pairPoint: "Apunta al código que muestra el marco",

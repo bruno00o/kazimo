@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, setSystemTime, test } from "bun:test";
 import { RING_PAYLOAD_VERSION } from "@kazimo/shared";
 
 const JOINED = "joined";
@@ -106,7 +106,16 @@ const roomInfo = (ringing: boolean) => ({
   displayName: "Vovo",
 });
 
-const harness = async (pending: ReturnType<typeof createPendingRingCalls> | null) => {
+const startedCallEvents = () => {
+  const events = createCallEvents();
+  events.start(() => undefined);
+  return events;
+};
+
+const harness = async (
+  pending: ReturnType<typeof createPendingRingCalls> | null,
+  events = startedCallEvents(),
+) => {
   let notify: ((info: ReturnType<typeof roomInfo>) => void) | null = null;
   const room = {
     id: () => ROOM,
@@ -119,16 +128,19 @@ const harness = async (pending: ReturnType<typeof createPendingRingCalls> | null
   const client = { userId: () => ME, rooms: () => [room] };
   const answers: { roomId: string; title: string }[] = [];
   const remoteEnds: string[] = [];
+  const fromFrame: boolean[] = [];
+  const ownPresences: string[] = [];
   const misses: { roomId: string; title: string }[] = [];
-  const audioSessions: string[] = [];
-  const events = createCallEvents();
-  events.start((event) => audioSessions.push(event));
   const center = await startCallCenter(
     client as never,
     {
-      onAnswer: (call) => answers.push(call),
+      onAnswer: (call, pushedByFrame) => {
+        answers.push(call);
+        fromFrame.push(pushedByFrame);
+      },
       onRemoteEnd: (roomId) => remoteEnds.push(roomId),
       onMissed: (call) => misses.push(call),
+      onOwnPresence: (roomId) => ownPresences.push(roomId),
     },
     {} as never,
     pending,
@@ -137,9 +149,10 @@ const harness = async (pending: ReturnType<typeof createPendingRingCalls> | null
   return {
     center,
     answers,
+    fromFrame,
+    ownPresences,
     remoteEnds,
     misses,
-    audioSessions,
     sync: (ringing: boolean) => notify?.(roomInfo(ringing)),
     syncWith: (participants: string[]) =>
       notify?.({
@@ -152,6 +165,7 @@ const harness = async (pending: ReturnType<typeof createPendingRingCalls> | null
 };
 
 beforeEach(() => {
+  setSystemTime();
   calls.displayed = [];
   calls.ended = [];
   calls.unanswered = [];
@@ -259,6 +273,49 @@ describe("startCallCenter without a push", () => {
     app.center.stop();
   });
 
+  test("hanging up while the frame picks up does not make this phone ring", async () => {
+    const app = await harness(null);
+    app.syncWith([ME]);
+    app.center.hangup(ROOM, true);
+    app.syncWith([]);
+    app.syncWith([CALLER]);
+    expect(calls.displayed).toEqual([]);
+    app.syncWith([]);
+    app.syncWith([CALLER]);
+    expect(calls.displayed).toHaveLength(1);
+    app.center.stop();
+  });
+
+  test("a frame that calls later on rings, even without a push", async () => {
+    const app = await harness(null);
+    app.syncWith([ME]);
+    app.center.hangup(ROOM, true);
+    app.syncWith([]);
+    setSystemTime(Date.now() + 46_000);
+    app.syncWith([CALLER]);
+    expect(calls.displayed).toHaveLength(1);
+    app.center.stop();
+  });
+
+  test("a relative who calls back right away rings, their phone sends no push", async () => {
+    const app = await harness(null);
+    app.syncWith([ME]);
+    app.center.hangup(ROOM, false);
+    app.syncWith([]);
+    app.syncWith([CALLER]);
+    expect(calls.displayed).toHaveLength(1);
+    app.center.stop();
+  });
+
+  test("reports our own presence in a room so a stale one can be cleared", async () => {
+    const app = await harness(null);
+    app.sync(true);
+    expect(app.ownPresences).toEqual([]);
+    app.syncWith([ME]);
+    expect(app.ownPresences).toEqual([ROOM]);
+    app.center.stop();
+  });
+
   test("a declined caller who stays in the call does not ring again", async () => {
     const app = await harness(null);
     app.sync(true);
@@ -283,7 +340,7 @@ describe("startCallCenter adopting a pushed call", () => {
     app.answer(PUSHED_UUID);
     expect(calls.active).toEqual([PUSHED_UUID]);
     expect(app.answers).toEqual([{ roomId: ROOM, title: "Vovo" }]);
-    expect(pending.forRoom(ROOM, NOW)).toBeNull();
+    expect(pending.forRoom(ROOM)).toBeNull();
     app.center.stop();
   });
 
@@ -294,7 +351,7 @@ describe("startCallCenter adopting a pushed call", () => {
     app.answer(PUSHED_UUID);
     expect(calls.active).toEqual([PUSHED_UUID]);
     expect(app.answers).toEqual([{ roomId: ROOM, title: "Avo" }]);
-    expect(pending.forRoom(ROOM, NOW)).toBeNull();
+    expect(pending.forRoom(ROOM)).toBeNull();
     app.center.stop();
   });
 
@@ -314,7 +371,7 @@ describe("startCallCenter adopting a pushed call", () => {
     pending.remember(push(), NOW);
     const app = await harness(pending);
     app.answer(PUSHED_UUID);
-    app.center.hangup(ROOM);
+    app.center.hangup(ROOM, true);
     expect(calls.ended).toEqual([PUSHED_UUID]);
     app.center.stop();
   });
@@ -343,17 +400,165 @@ describe("startCallCenter adopting a pushed call", () => {
     app.center.stop();
   });
 
-  test("declining an unadopted pushed call only drops it locally", async () => {
+  test("a pushed call declined before the sync sees it never rings a second time", async () => {
     const pending = createPendingRingCalls();
     pending.remember(push(), NOW);
     const app = await harness(pending);
     app.end(PUSHED_UUID);
-    expect(pending.forRoom(ROOM, NOW)).toBeNull();
+    expect(pending.forRoom(ROOM)).toBeNull();
     expect(app.remoteEnds).toEqual([]);
+    app.sync(false);
+    app.sync(true);
+    expect(calls.displayed).toEqual([]);
+    app.sync(false);
     app.sync(true);
     expect(calls.displayed).toHaveLength(1);
-    expect(calls.displayed[0]?.uuid).not.toBe(PUSHED_UUID);
     app.center.stop();
+  });
+
+  test("the same push delivered again after a decline is ended at once", async () => {
+    const pending = createPendingRingCalls();
+    pending.remember(push(), NOW);
+    const app = await harness(pending);
+    app.end(PUSHED_UUID);
+    pending.remember(push(), NOW);
+    expect(calls.ended).toEqual([PUSHED_UUID]);
+    expect(pending.forRoom(ROOM)).toBeNull();
+    app.sync(true);
+    expect(calls.displayed).toEqual([]);
+    app.center.stop();
+  });
+
+  test("a push repeated during a call answered from the sync leaves that call alone", async () => {
+    const pending = createPendingRingCalls();
+    const app = await harness(pending);
+    app.sync(true);
+    const uuid = calls.displayed[0]?.uuid ?? "";
+    app.answer(uuid);
+    app.syncWith([CALLER, ME]);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      pending.remember(push(), NOW);
+      app.end(PUSHED_UUID);
+    }
+    expect(calls.ended).toEqual([PUSHED_UUID, PUSHED_UUID, PUSHED_UUID]);
+    expect(pending.expire(NOW + 120_000)).toEqual([]);
+    expect(app.answers).toHaveLength(1);
+    expect(app.remoteEnds).toEqual([]);
+    expect(app.misses).toEqual([]);
+    expect(calls.unanswered).toEqual([]);
+    expect(calls.displayed).toHaveLength(1);
+    app.syncWith([ME]);
+    expect(app.remoteEnds).toEqual([ROOM]);
+    expect(calls.ended).toContain(uuid);
+    app.center.stop();
+  });
+
+  test("a push repeated with the uuid being talked on does not end the call", async () => {
+    const pending = createPendingRingCalls();
+    pending.remember(push(), NOW);
+    const app = await harness(pending);
+    app.answer(PUSHED_UUID);
+    app.syncWith([CALLER, ME]);
+    pending.remember(push(), NOW);
+    expect(calls.ended).toEqual([]);
+    expect(app.remoteEnds).toEqual([]);
+    expect(app.answers).toHaveLength(1);
+    app.syncWith([ME]);
+    expect(app.remoteEnds).toEqual([ROOM]);
+    pending.remember(push(), NOW);
+    expect(calls.ended).toEqual([PUSHED_UUID, PUSHED_UUID]);
+    expect(app.misses).toEqual([]);
+    app.center.stop();
+  });
+
+  test("a new push rings through the silence left by a decline", async () => {
+    const pending = createPendingRingCalls();
+    pending.remember(push(), NOW);
+    const app = await harness(pending);
+    app.end(PUSHED_UUID);
+    const next = "99999999-2222-3333-4444-555555555555";
+    pending.remember(push({ callId: next }), NOW);
+    app.sync(true);
+    app.answer(next.toUpperCase());
+    expect(app.answers).toEqual([{ roomId: ROOM, title: "Vovo" }]);
+    app.center.stop();
+  });
+
+  test("answering just after the push expired still opens the call", async () => {
+    const pending = createPendingRingCalls();
+    pending.remember(push(), NOW);
+    const app = await harness(pending);
+    setSystemTime(NOW + 62_000);
+    app.answer(PUSHED_UUID);
+    expect(app.answers).toEqual([{ roomId: ROOM, title: "Vovo" }]);
+    expect(calls.active).toEqual([PUSHED_UUID]);
+    app.center.stop();
+  });
+
+  test("a call answered while the app starts is opened, not reported missed, even past the push", async () => {
+    const pending = createPendingRingCalls();
+    pending.remember(push(), NOW);
+    setSystemTime(NOW + 62_000);
+    calls.buffered = [{ name: "RNCallKeepPerformAnswerCallAction", data: { callUUID: CALL_ID } }];
+    const events = createCallEvents();
+    events.start(() => undefined);
+    await Promise.resolve();
+    await Promise.resolve();
+    const app = await harness(pending, events);
+    expect(app.answers).toEqual([{ roomId: ROOM, title: "Vovo" }]);
+    expect(app.misses).toEqual([]);
+    expect(calls.unanswered).toEqual([]);
+    app.center.stop();
+  });
+
+  test("answering a call nobody knows ends it instead of leaving it silent", async () => {
+    const app = await harness(createPendingRingCalls());
+    app.answer(PUSHED_UUID);
+    expect(app.answers).toEqual([]);
+    expect(calls.ended).toEqual([PUSHED_UUID]);
+    app.center.stop();
+  });
+
+  test("a declined call seen by the sync does not cut the next one answered from its push", async () => {
+    const pending = createPendingRingCalls();
+    pending.remember(push(), NOW);
+    const app = await harness(pending);
+    app.end(PUSHED_UUID);
+    app.sync(true);
+    app.sync(false);
+    const next = "99999999-2222-3333-4444-555555555555";
+    pending.remember(push({ callId: next }), NOW);
+    app.answer(next.toUpperCase());
+    app.sync(false);
+    expect(app.remoteEnds).toEqual([]);
+    expect(calls.ended).toEqual([]);
+    app.center.stop();
+  });
+
+  test("a decline whose call is never seen stops silencing the room after two minutes", async () => {
+    const pending = createPendingRingCalls();
+    pending.remember(push(), NOW);
+    const app = await harness(pending);
+    app.end(PUSHED_UUID);
+    setSystemTime(Date.now() + 121_000);
+    app.sync(true);
+    expect(calls.displayed).toHaveLength(1);
+    app.center.stop();
+  });
+
+  test("tells a call pushed by the frame from one only seen by the sync", async () => {
+    const pending = createPendingRingCalls();
+    pending.remember(push(), NOW);
+    const pushed = await harness(pending);
+    pushed.answer(PUSHED_UUID);
+    expect(pushed.fromFrame).toEqual([true]);
+    pushed.center.stop();
+
+    const synced = await harness(createPendingRingCalls());
+    synced.sync(true);
+    synced.answer(calls.displayed[0]?.uuid ?? "");
+    expect(synced.fromFrame).toEqual([false]);
+    synced.center.stop();
   });
 
   test("a push landing on a call already ringing in app ends the duplicate", async () => {
@@ -364,7 +569,7 @@ describe("startCallCenter adopting a pushed call", () => {
     pending.remember(push(), NOW);
     expect(calls.ended).toEqual([PUSHED_UUID]);
     expect(uuid).not.toBe(PUSHED_UUID);
-    expect(pending.forRoom(ROOM, NOW)).toBeNull();
+    expect(pending.forRoom(ROOM)).toBeNull();
     app.center.stop();
   });
 
@@ -376,7 +581,7 @@ describe("startCallCenter adopting a pushed call", () => {
     app.sync(false);
     expect(calls.unanswered).toEqual([{ uuid: PUSHED_UUID, reason: UNANSWERED }]);
     expect(app.misses).toEqual([{ roomId: ROOM, title: "Vovo" }]);
-    expect(pending.forRoom(ROOM, NOW)).toBeNull();
+    expect(pending.forRoom(ROOM)).toBeNull();
     app.center.stop();
   });
 

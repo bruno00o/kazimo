@@ -53,6 +53,8 @@ export type CallControls = {
   onSpeaker: () => void;
 };
 
+export type CallNotice = { text: string; onSettings: () => void };
+
 export type CallTile = {
   id: string;
   name: string;
@@ -101,6 +103,7 @@ export function CallRingingView({
   since,
   selfView,
   controls,
+  notice,
   onHangUp,
 }: {
   name: string;
@@ -110,6 +113,7 @@ export function CallRingingView({
   since: number | null;
   selfView: ReactNode | null;
   controls: CallControls | null;
+  notice: CallNotice | null;
   onHangUp: () => void;
 }) {
   const styles = useStyles();
@@ -147,6 +151,7 @@ export function CallRingingView({
         <View style={[styles.self, styles.selfRinging, { bottom: insets.bottom + 236 }]}>{selfView}</View>
       )}
       <View style={[styles.controlArea, { paddingBottom: insets.bottom + space.edge }]}>
+        {notice !== null && <Notice notice={notice} />}
         {controls !== null && (
           <View style={styles.labeledControls}>
             <LabeledControl
@@ -189,6 +194,7 @@ export function CallStageView({
   group,
   selfView,
   controls,
+  notice,
   onHangUp,
 }: {
   title: string;
@@ -199,6 +205,7 @@ export function CallStageView({
   group: CallTile[] | null;
   selfView: ReactNode | null;
   controls: CallControls;
+  notice: CallNotice | null;
   onHangUp: () => void;
 }) {
   const styles = useStyles();
@@ -250,6 +257,7 @@ export function CallStageView({
       <View
         style={[styles.controlArea, styles.controlAreaTight, { paddingBottom: insets.bottom + space.md }]}
       >
+        {notice !== null && <Notice notice={notice} />}
         <View style={styles.controls}>
           <Control
             icon={controls.micOn ? "mic" : "micOff"}
@@ -277,6 +285,7 @@ export function CallStageView({
 export function CallNoAnswerView({
   name,
   look,
+  title = fill(t.noAnswerTitle, { name }),
   body,
   note,
   onMessage,
@@ -284,6 +293,7 @@ export function CallNoAnswerView({
 }: {
   name: string;
   look: CallLook;
+  title?: string;
   body: string;
   note: string | null;
   onMessage: () => void;
@@ -311,7 +321,7 @@ export function CallNoAnswerView({
             </View>
           </View>
         </View>
-        <CallText style={styles.noAnswerTitle}>{fill(t.noAnswerTitle, { name })}</CallText>
+        <CallText style={styles.noAnswerTitle}>{title}</CallText>
         <CallText style={styles.noAnswerText}>{body}</CallText>
         {note !== null && <CallText style={styles.noAnswerNote}>{note}</CallText>}
       </ScrollView>
@@ -319,6 +329,23 @@ export function CallNoAnswerView({
         <CallButton label={t.sendAMessage} primary onPress={onMessage} />
         <CallButton label={t.close} onPress={onClose} />
       </View>
+    </View>
+  );
+}
+
+function Notice({ notice }: { notice: CallNotice }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.notice} accessibilityLiveRegion="polite">
+      <CallText style={styles.noticeText}>{notice.text}</CallText>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t.enrollOpenSettings}
+        style={({ pressed }) => [styles.noticeButton, pressed && styles.pressed]}
+        onPress={notice.onSettings}
+      >
+        <CallText style={styles.noticeButtonText}>{t.enrollOpenSettings}</CallText>
+      </Pressable>
     </View>
   );
 }
@@ -597,6 +624,31 @@ const useStyles = makeStyles(() => ({
   },
   controlAreaTight: {
     gap: 22,
+  },
+  notice: {
+    alignSelf: "stretch",
+    gap: space.md,
+    paddingHorizontal: space.xl,
+    paddingVertical: space.lg,
+    borderRadius: radius.button,
+    borderCurve: "continuous",
+    backgroundColor: callColor.disc,
+  },
+  noticeText: {
+    fontSize: type.subheadline.fontSize,
+    lineHeight: 21,
+    textAlign: "center",
+    color: callColor.ink,
+  },
+  noticeButton: {
+    minHeight: size.touch,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  noticeButtonText: {
+    fontSize: type.body.fontSize,
+    fontWeight: "600",
+    color: callColor.primary,
   },
   labeledControls: {
     flexDirection: "row",

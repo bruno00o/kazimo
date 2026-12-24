@@ -1,4 +1,5 @@
 export const KEY_EVENT_TYPE = "io.element.call.encryption_keys";
+export const KEY_WIDGET_ID = "kazimo-call-keys";
 
 export const RECEIVE_KEYS_CAPABILITY = `org.matrix.msc3819.receive.to_device:${KEY_EVENT_TYPE}`;
 export const SEND_KEYS_CAPABILITY = `org.matrix.msc3819.send.to_device:${KEY_EVENT_TYPE}`;
@@ -159,7 +160,14 @@ export type MediaSession = {
   encryptOutgoing: () => Promise<void>;
 };
 
+export type KeyDriver = {
+  run: (signal: AbortSignal) => Promise<void>;
+  send: (message: string, signal: AbortSignal) => Promise<boolean>;
+  receive: (signal: AbortSignal) => Promise<string | undefined>;
+};
+
 export type CallKeyChannel = {
   attach: (session: MediaSession) => void;
+  seal: (session: MediaSession) => Promise<void>;
   stop: () => void;
 };

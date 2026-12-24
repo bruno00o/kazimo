@@ -8,7 +8,8 @@ import {
 } from "@kazimo/shared";
 import type { ClientLike } from "@unomed/react-native-matrix-sdk";
 import { NativeModules, Platform } from "react-native";
-import { frameDirectRoom, putRoomState, roomStateContent } from "./frame";
+import { existingRoomStateContent, frameDirectRoom, putRoomState } from "./frame";
+import { createInTurn } from "./in-turn";
 import type { PendingRingCalls } from "./pending-calls";
 import { isJoinedRoom } from "./rooms";
 
@@ -61,18 +62,20 @@ export const voipToken = async (): Promise<string | null> => {
   return pendingToken;
 };
 
+export const recallCachedRings = (pending: PendingRingCalls, events: unknown): void => {
+  if (!Array.isArray(events)) return;
+  for (const event of events as VoipCachedEvent[]) {
+    if (event?.name === NOTIFICATION_EVENT_NAME) pending.recall(event.data);
+  }
+};
+
 export const startVoipRings = async (pending: PendingRingCalls): Promise<() => void> => {
   const module = await voipPush();
   if (!module) return () => {};
   module.addEventListener("notification", (payload) => {
     pending.remember(payload);
   });
-  module.addEventListener("didLoadWithEvents", (events) => {
-    if (!Array.isArray(events)) return;
-    for (const event of events as VoipCachedEvent[]) {
-      if (event?.name === NOTIFICATION_EVENT_NAME) pending.remember(event.data);
-    }
-  });
+  module.addEventListener("didLoadWithEvents", (events) => recallCachedRings(pending, events));
   module.registerVoipToken();
   return () => {
     module.removeEventListener("notification");
@@ -90,15 +93,30 @@ export const ringUpdate = (
     ? null
     : withRingDevice(current, { deviceId, token, updatedAt: now });
 
-export const publishVoipToken = async (client: ClientLike, deviceId: string): Promise<void> => {
-  if (!deviceId) return;
-  const token = await voipToken();
-  if (!token) return;
-  const roomId = await frameDirectRoom(client);
-  if (!roomId || !(await isJoinedRoom(client, roomId))) return;
+export const publishRingDevice = async (
+  client: ClientLike,
+  roomId: string,
+  deviceId: string,
+  token: string,
+): Promise<void> => {
   const stateKey = contactStateKeyOf(client.userId());
-  const current = await roomStateContent(client, roomId, RING_EVENT_TYPE, stateKey).catch(() => null);
+  const current = await existingRoomStateContent(client, roomId, RING_EVENT_TYPE, stateKey);
   const next = ringUpdate(current, deviceId, token, Date.now());
-  if (!next) return;
-  await putRoomState(client, roomId, RING_EVENT_TYPE, stateKey, next);
+  if (next) await putRoomState(client, roomId, RING_EVENT_TYPE, stateKey, next);
 };
+
+const inTurn = createInTurn();
+
+export const publishVoipToken = (
+  client: ClientLike,
+  deviceId: string,
+  knownRoomId: string | null = null,
+): Promise<void> =>
+  inTurn(async () => {
+    if (!deviceId) return;
+    const token = await voipToken();
+    if (!token) return;
+    const roomId = knownRoomId ?? (await frameDirectRoom(client));
+    if (!roomId || !(await isJoinedRoom(client, roomId))) return;
+    await publishRingDevice(client, roomId, deviceId, token);
+  });

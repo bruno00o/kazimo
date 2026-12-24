@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
+import type { ClientLike } from "@unomed/react-native-matrix-sdk";
 import type { TimelineEntry } from "./timeline";
 
 mock.module("@unomed/react-native-matrix-sdk", () => ({
@@ -18,6 +19,7 @@ const {
   localDayKey,
   localpartOf,
   mediaSourceJsonOf,
+  openTimeline,
   readSetOf,
   readUpTo,
   receiptUserIdsOf,
@@ -120,25 +122,27 @@ describe("bodyOf", () => {
     });
   });
 
-  test("an image whose source has no url is not renderable", () => {
-    expect(bodyOf(imageContent({ filename: "praia.jpg" }, {}))).toBe(null);
+  const msgLike = (tag: string) => ({
+    tag: "MsgLike",
+    inner: { content: { kind: { tag }, reactions: [] } },
   });
 
-  test("skips redacted messages and events we cannot decrypt", () => {
-    for (const tag of ["Redacted", "UnableToDecrypt", "Poll", "Sticker", "Other"]) {
-      expect(bodyOf({ tag: "MsgLike", inner: { content: { kind: { tag }, reactions: [] } } })).toBe(null);
-    }
+  test("says that something came when a message cannot be shown", () => {
+    for (const tag of ["UnableToDecrypt", "Poll", "Sticker", "LiveLocation"])
+      expect(bodyOf(msgLike(tag))).toEqual({ kind: "unsupported" });
+    for (const type of ["Audio", "Video", "File", "Gallery", "Location", "Other"])
+      expect(bodyOf(textContent(type, "ferias.mp4"))).toEqual({ kind: "unsupported" });
+    expect(bodyOf(imageContent({ filename: "praia.jpg" }, {}))).toEqual({ kind: "unsupported" });
+  });
+
+  test("skips redacted messages and events that are not messages", () => {
+    for (const tag of ["Redacted", "Other"]) expect(bodyOf(msgLike(tag))).toBe(null);
   });
 
   test("skips content that is not message like", () => {
     for (const tag of ["RoomMembership", "ProfileChange", "State", "CallInvite"]) {
       expect(bodyOf({ tag, inner: { content: {} } })).toBe(null);
     }
-  });
-
-  test("skips message types we do not render", () => {
-    expect(bodyOf(textContent("File", "relatorio.pdf"))).toBe(null);
-    expect(bodyOf(textContent("Video", "ferias.mp4"))).toBe(null);
   });
 
   test("survives a shape it does not recognise", () => {
@@ -245,6 +249,18 @@ describe("applyTimelineDiff", () => {
 });
 
 describe("chatItemsOf", () => {
+  test("a run of messages that cannot be shown takes one bubble per person", () => {
+    const hidden = { kind: "unsupported" } as const;
+    const entries = [
+      entry({ id: "1", message: hidden }),
+      entry({ id: "2", message: hidden }),
+      entry({ id: "3", senderId: ME, message: hidden }),
+      entry({ id: "4" }),
+      entry({ id: "5", message: hidden }),
+    ];
+    expect(messages(chatItemsOf(entries, ME)).map((item) => item.id)).toEqual(["2", "3", "4", "5"]);
+  });
+
   test("carries sender identity and the resolved display name", () => {
     expect(chatItemsOf([entry({ id: "1" })], ME)).toEqual([
       { kind: "dayMarker", id: "day:2026-08-20", timestamp: at(20, 9) },
@@ -374,8 +390,12 @@ describe("readUpTo", () => {
 describe("sendStateOf", () => {
   test("maps the send state of a local echo", () => {
     expect(sendStateOf({ tag: "NotSentYet", inner: { progress: undefined } })).toBe("pending");
-    expect(sendStateOf({ tag: "SendingFailed", inner: { isRecoverable: true } })).toBe("failed");
+    expect(sendStateOf({ tag: "SendingFailed", inner: { isRecoverable: false } })).toBe("failed");
     expect(sendStateOf({ tag: "Sent", inner: { eventId: "$1" } })).toBe("sent");
+  });
+
+  test("a message that will leave by itself once the network is back is waiting, not failed", () => {
+    expect(sendStateOf({ tag: "SendingFailed", inner: { isRecoverable: true } })).toBe("pending");
   });
 
   test("a remote event has no send state and counts as sent", () => {
@@ -474,5 +494,85 @@ describe("statusOf", () => {
   test("nothing to show on a message received or on a day marker", () => {
     expect(statuses([entry({ id: "1" })])).toEqual([null]);
     expect(chatItemsOf([entry({ id: "1" })], ME).map(statusOf)[0]).toBe(null);
+  });
+});
+
+describe("openTimeline", () => {
+  const storedMessage = {
+    uniqueId: () => ({ id: "1" }),
+    asEvent: () => ({
+      content: textContent("Text", "bom dia"),
+      sender: RUI,
+      senderProfile: { tag: "Pending" },
+      timestamp: BigInt(at(20, 9)),
+      readReceipts: new Map(),
+    }),
+  };
+
+  const conversationWith = (stored: readonly unknown[]) => {
+    const pages: { arrives: (hitStart: boolean) => void; fails: () => void }[] = [];
+    const sent: unknown[] = [];
+    const timeline = {
+      addListener: async (listener: { onUpdate: (diffs: unknown[]) => void }) => {
+        listener.onUpdate([{ tag: "Reset", inner: { values: stored } }]);
+        return { cancel: () => undefined };
+      },
+      paginateBackwards: () =>
+        new Promise<boolean>((arrives, reject) => {
+          pages.push({ arrives, fails: () => reject(new Error("offline")) });
+        }),
+      send: async (content: unknown) => {
+        sent.push(content);
+      },
+    };
+    const room = {
+      timeline: async () => timeline,
+      subscribeToTypingNotifications: () => ({ cancel: () => undefined }),
+    };
+    return { client: { getRoom: () => room } as unknown as ClientLike, pages, sent };
+  };
+
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  const opened = async (client: ClientLike) => {
+    const source = await openTimeline(client, "!room:kazimo.test", ME);
+    if (!source) throw new Error("no timeline");
+    return source;
+  };
+
+  test("opens at once on what the phone holds, before the server answers", async () => {
+    const { client, sent } = conversationWith([storedMessage]);
+    const source = await opened(client);
+    expect(source.settled()).toBe(true);
+    expect(messages(source.items())).toHaveLength(1);
+    await source.send("boa noite");
+    expect(sent).toEqual([{ body: "boa noite" }]);
+  });
+
+  test("an empty conversation waits for the first page before saying it is empty", async () => {
+    const { client, pages } = conversationWith([]);
+    const source = await opened(client);
+    let changes = 0;
+    source.subscribe(() => {
+      changes += 1;
+    });
+    expect(source.settled()).toBe(false);
+    pages[0]?.arrives(true);
+    await settle();
+    expect(source.settled()).toBe(true);
+    expect(changes).toBe(1);
+  });
+
+  test("opens without a network, and reads the page again later", async () => {
+    const { client, pages } = conversationWith([]);
+    const source = await opened(client);
+    pages[0]?.fails();
+    await settle();
+    expect(source.settled()).toBe(true);
+    const older = source.loadOlder();
+    await settle();
+    expect(pages).toHaveLength(2);
+    pages[1]?.arrives(false);
+    expect(await older).toBe(true);
   });
 });

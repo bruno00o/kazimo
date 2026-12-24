@@ -1,5 +1,6 @@
 import { KeyboardAvoidingView, ScrollView, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { UnlockFailure } from "../e2ee";
 import { haptic } from "../haptics";
 import { Icon } from "../Icon";
 import { appStrings } from "../i18n";
@@ -10,6 +11,11 @@ const t = appStrings();
 
 const KEY_ICON_SIZE = 28;
 const KEY_BADGE_SIZE = 52;
+
+const UNLOCK_NOTES: Record<UnlockFailure, string> = {
+  mismatch: t.unlockFailed,
+  unreachable: t.unlockUnreachable,
+};
 
 export function ShowKeyView({
   rows,
@@ -91,24 +97,27 @@ export function ShowKeyView({
 
 export function EnterKeyView({
   value,
-  failed,
+  failure,
   pending,
   canPaste,
   onChange,
   onPaste,
   onUnlock,
+  onLater,
   onLost,
 }: {
   value: string;
-  failed: boolean;
+  failure: UnlockFailure | null;
   pending: boolean;
   canPaste: boolean;
   onChange: (value: string) => void;
   onPaste: () => void;
   onUnlock: () => void;
+  onLater: () => void;
   onLost: () => void;
 }) {
   const styles = useStyles();
+  const unreachable = failure === "unreachable";
   const insets = useSafeAreaInsets();
   return (
     <KeyboardAvoidingView
@@ -128,7 +137,7 @@ export function EnterKeyView({
             accessibilityLabel={t.keyLabel}
             value={value}
             onChangeText={onChange}
-            failed={failed}
+            failed={failure === "mismatch"}
             multiline
             scrollEnabled={false}
             autoCapitalize="none"
@@ -138,16 +147,26 @@ export function EnterKeyView({
             editable={!pending}
             style={[styles.keyInput, monoText]}
           />
-          <ErrorNote text={failed ? t.unlockFailed : null} />
+          <ErrorNote text={failure === null ? null : UNLOCK_NOTES[failure]} />
           {canPaste && <TextAction label={t.paste} icon="paste" onPress={onPaste} />}
         </View>
       </ScrollView>
       <View style={styles.footerTight}>
-        <Button label={t.unlock} pending={pending} disabled={value.trim().length === 0} onPress={onUnlock} />
-        <Button label={t.unlockLost} variant="link" onPress={onLost} />
-        <AppText variant="footnote" tone="soft" style={styles.centered}>
-          {t.unlockLostHint}
-        </AppText>
+        <Button
+          label={unreachable ? t.tryAgain : t.unlock}
+          pending={pending}
+          disabled={value.trim().length === 0}
+          onPress={onUnlock}
+        />
+        <Button label={t.later} variant="link" onPress={onLater} />
+        {!unreachable && (
+          <>
+            <Button label={t.unlockLost} variant="link" onPress={onLost} />
+            <AppText variant="footnote" tone="soft" style={styles.centered}>
+              {t.unlockLostHint}
+            </AppText>
+          </>
+        )}
       </View>
     </KeyboardAvoidingView>
   );

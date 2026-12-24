@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert } from "react-native";
+import { sendDraft } from "../../../src/composer";
 import { useFrame } from "../../../src/frame-context";
 import { appStrings } from "../../../src/i18n";
 import { blurhashOf, type MediaRef, pickPhoto, preparePhoto } from "../../../src/media";
@@ -20,12 +21,13 @@ const ATTACH_PARAM = "1";
 export default function ChatScreen() {
   const { roomId, attach: attachOnOpen } = useLocalSearchParams<{ roomId: string; attach?: string }>();
   const router = useRouter();
-  const { client, identity } = useSession();
+  const { client, link, identity } = useSession();
   const frame = useFrame();
 
   const source = useRef<TimelineSource | null>(null);
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [items, setItems] = useState<ChatItem[] | null>(null);
+  const [opened, setOpened] = useState(false);
   const [draft, setDraft] = useState("");
   const [hasOlder, setHasOlder] = useState(true);
   const [typists, setTypists] = useState<string[]>([]);
@@ -45,9 +47,11 @@ export default function ChatScreen() {
   useEffect(() => {
     if (!roomId) return;
     let cancelled = false;
-    void conversationFor(client, roomId).then((found) => {
-      if (!cancelled) setConversation(found);
-    });
+    void conversationFor(client, roomId)
+      .then((found) => {
+        if (!cancelled) setConversation(found);
+      })
+      .catch((error) => console.error("conversation not found", error));
     return () => {
       cancelled = true;
     };
@@ -56,21 +60,28 @@ export default function ChatScreen() {
   useEffect(() => {
     if (!roomId) return;
     let cancelled = false;
-    void openTimeline(client, roomId, identity.userId).then((opened) => {
-      if (!opened) return;
-      if (cancelled) {
-        opened.stop();
-        return;
-      }
-      source.current = opened;
-      setItems(opened.items());
-      opened.subscribe(() => setItems(opened.items()));
-      opened.subscribeTyping(setTypists);
-    });
+    void openTimeline(client, roomId, identity.userId)
+      .then((timeline) => {
+        if (!timeline) return;
+        if (cancelled) {
+          timeline.stop();
+          return;
+        }
+        const show = () => {
+          if (timeline.settled()) setItems(timeline.items());
+        };
+        source.current = timeline;
+        setOpened(true);
+        show();
+        timeline.subscribe(show);
+        timeline.subscribeTyping(setTypists);
+      })
+      .catch((error) => console.error("conversation failed to open", error));
     return () => {
       cancelled = true;
       source.current?.stop();
       source.current = null;
+      setOpened(false);
     };
   }, [client, roomId, identity.userId]);
 
@@ -102,6 +113,14 @@ export default function ChatScreen() {
       });
   }, [hasOlder]);
 
+  useEffect(
+    () =>
+      link.watchOffline((offline) => {
+        if (!offline && source.current?.items().length === 0) loadOlder();
+      }),
+    [link, loadOlder],
+  );
+
   const stopTyping = useCallback(() => {
     if (typingSentAt.current === NEVER_TYPED) return;
     typingSentAt.current = NEVER_TYPED;
@@ -124,11 +143,8 @@ export default function ChatScreen() {
   );
 
   const send = useCallback(() => {
-    const body = draft.trim();
-    if (!body) return;
-    setDraft("");
     stopTyping();
-    void source.current?.send(body).catch(() => {});
+    void sendDraft(source.current, draft, setDraft);
   }, [draft, stopTyping]);
 
   const attach = useCallback(async () => {
@@ -213,6 +229,7 @@ export default function ChatScreen() {
       typing={typists}
       uploading={uploading}
       draft={draft}
+      canSend={opened}
       now={Date.now()}
       mediaOf={mediaOf}
       handlers={handlers}

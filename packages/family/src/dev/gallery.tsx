@@ -191,12 +191,30 @@ const ENTRIES: Entry[] = [
     render: () => (
       <EnterKeyView
         value={SAMPLE_WRONG_KEY}
-        failed
+        failure="mismatch"
         pending={false}
         canPaste
         onChange={ignore}
         onPaste={ignore}
         onUnlock={ignore}
+        onLater={ignore}
+        onLost={ignore}
+      />
+    ),
+  },
+  {
+    id: "key-enter-offline",
+    title: "Security key, no connection",
+    render: () => (
+      <EnterKeyView
+        value={SAMPLE_KEY_ROWS.join(" ")}
+        failure="unreachable"
+        pending={false}
+        canPaste
+        onChange={ignore}
+        onPaste={ignore}
+        onUnlock={ignore}
+        onLater={ignore}
         onLost={ignore}
       />
     ),
@@ -289,6 +307,7 @@ const ENTRIES: Entry[] = [
         typing={[]}
         uploading={{ uri: null, blurhash: BLURHASH.aurora, width: 2048, height: 1365 }}
         draft=""
+        canSend
         now={Date.now()}
         mediaOf={mediaOf}
         handlers={chatHandlers}
@@ -308,6 +327,7 @@ const ENTRIES: Entry[] = [
         typing={[RUI.name]}
         uploading={null}
         draft=""
+        canSend
         now={Date.now()}
         mediaOf={mediaOf}
         handlers={chatHandlers}
@@ -347,6 +367,7 @@ const ENTRIES: Entry[] = [
         since={startedSecondsAgo(RINGING_SECONDS)}
         selfView={<FakeVideo blurhash={BLURHASH.you} />}
         controls={controls}
+        notice={null}
         onHangUp={ignore}
       />
     ),
@@ -367,6 +388,7 @@ const ENTRIES: Entry[] = [
         group={null}
         selfView={<FakeVideo blurhash={BLURHASH.you} />}
         controls={controls}
+        notice={null}
         onHangUp={ignore}
       />
     ),
@@ -402,6 +424,7 @@ const ENTRIES: Entry[] = [
         ]}
         selfView={null}
         controls={controls}
+        notice={null}
         onHangUp={ignore}
       />
     ),
@@ -415,6 +438,75 @@ const ENTRIES: Entry[] = [
         name={FRAME_NAME}
         look={{ kind: "frame" }}
         body={fill(t.noAnswerBody, { name: FRAME_NAME })}
+        note={null}
+        onMessage={ignore}
+        onClose={ignore}
+      />
+    ),
+  },
+  {
+    id: "call-microphone-blocked",
+    title: "Call in progress, microphone refused",
+    dark: true,
+    render: () => (
+      <CallStageView
+        title={FRAME_NAME}
+        look={{ kind: "frame" }}
+        since={startedSecondsAgo(CALL_SECONDS)}
+        status={null}
+        remote={[
+          tile(FRAME_USER_ID, FRAME_NAME, { kind: "frame" }, <FakeVideo blurhash={BLURHASH.grandma} />),
+        ]}
+        group={null}
+        selfView={<FakeVideo blurhash={BLURHASH.you} />}
+        controls={{ ...controls, micOn: false }}
+        notice={{ text: fill(t.microphoneBlocked, { name: FRAME_NAME }), onSettings: ignore }}
+        onHangUp={ignore}
+      />
+    ),
+  },
+  {
+    id: "call-unprotected",
+    title: "Call stopped, not protected",
+    dark: true,
+    render: () => (
+      <CallNoAnswerView
+        name={FRAME_NAME}
+        look={{ kind: "frame" }}
+        title={t.callUnprotectedTitle}
+        body={t.callUnprotectedBody}
+        note={null}
+        onMessage={ignore}
+        onClose={ignore}
+      />
+    ),
+  },
+  {
+    id: "call-over",
+    title: "Answered too late, call over",
+    dark: true,
+    render: () => (
+      <CallNoAnswerView
+        name={FRAME_NAME}
+        look={{ kind: "frame" }}
+        title={t.callOverTitle}
+        body={fill(t.callOverBody, { name: FRAME_NAME })}
+        note={null}
+        onMessage={ignore}
+        onClose={ignore}
+      />
+    ),
+  },
+  {
+    id: "call-failed",
+    title: "Call that could not start",
+    dark: true,
+    render: () => (
+      <CallNoAnswerView
+        name={FRAME_NAME}
+        look={{ kind: "frame" }}
+        title={t.callFailed}
+        body={t.callFailedBody}
         note={null}
         onMessage={ignore}
         onClose={ignore}

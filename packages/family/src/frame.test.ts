@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ClientLike } from "@unomed/react-native-matrix-sdk";
 import {
   adminSignalOf,
@@ -12,11 +12,13 @@ import {
   frameMarkerOf,
   frameSendersOf,
   powerLevelOf,
+  promoteAdmin,
   renamedContactContent,
   setFrameContact,
   setFrameLanguage,
   settingsOf,
   stateEventsOf,
+  stepDownAdmin,
   withAdminPower,
   withoutAdminPower,
 } from "./frame";
@@ -235,18 +237,66 @@ describe("powerLevelOf", () => {
 
 describe("adminsOf", () => {
   const OTHER = "@rui:matrix.example.org";
+  const BEA = "@bea:matrix.example.org";
+
+  const member = (userId: string, membership = "join") =>
+    stateEvent("m.room.member", userId, { membership }, userId);
+  const levels = (users: Record<string, unknown>) => stateEvent("m.room.power_levels", "", { users });
+  const createdWith = (additionalCreators: string[]) =>
+    stateEvent("m.room.create", "", { room_version: "12", additional_creators: additionalCreators });
 
   test("keeps the users at the admin level, self first, without the frame itself", () => {
-    const levels = { users: { [FRAME]: 100, [OTHER]: 100, [ME]: 100, "@bea:matrix.example.org": 50 } };
-    expect(adminsOf(levels, FRAME, ME)).toEqual([
-      { userId: ME, level: 100, isSelf: true },
-      { userId: OTHER, level: 100, isSelf: false },
-    ]);
+    const state = [
+      created(),
+      levels({ [FRAME]: 100, [OTHER]: 100, [ME]: 100, [BEA]: 50 }),
+      ...[FRAME, OTHER, ME, BEA].map((userId) => member(userId)),
+    ];
+    expect(adminsOf(state, FRAME, ME)).toEqual({
+      admins: [
+        { userId: ME, level: 100, isSelf: true },
+        { userId: OTHER, level: 100, isSelf: false },
+      ],
+      myLevel: 100,
+    });
   });
 
-  test("ignores malformed entries and empty content", () => {
-    expect(adminsOf({ users: { broken: 100, [ME]: "100" } }, FRAME, ME)).toEqual([]);
-    expect(adminsOf(undefined, FRAME, ME)).toEqual([]);
+  test("lists the installer, whom a version 12 room keeps out of the power levels", () => {
+    const state = [createdWith([ME]), levels({ [OTHER]: 100 }), member(FRAME), member(OTHER), member(ME)];
+    expect(adminsOf(state, FRAME, ME)).toEqual({
+      admins: [
+        { userId: ME, level: Number.POSITIVE_INFINITY, isSelf: true },
+        { userId: OTHER, level: 100, isSelf: false },
+      ],
+      myLevel: Number.POSITIVE_INFINITY,
+    });
+  });
+
+  test("the installer can remove an admin, never the other way round", () => {
+    const state = [createdWith([ME]), levels({ [OTHER]: 100 }), member(OTHER), member(ME)];
+    const seenBy = (me: string) => {
+      const { admins, myLevel } = adminsOf(state, FRAME, me);
+      return admins.filter((admin) => !admin.isSelf).map((admin) => canDemote(admin, myLevel));
+    };
+    expect(seenBy(ME)).toEqual([true]);
+    expect(seenBy(OTHER)).toEqual([false]);
+  });
+
+  test("keeps an invited admin and drops one who left", () => {
+    const state = [
+      created(),
+      levels({ [OTHER]: 100, [BEA]: 100 }),
+      member(OTHER, "invite"),
+      member(BEA, "leave"),
+    ];
+    expect(adminsOf(state, FRAME, ME).admins.map((admin) => admin.userId)).toEqual([OTHER]);
+  });
+
+  test("ignores malformed entries and empty state", () => {
+    const nobody = { admins: [], myLevel: 0 };
+    expect(adminsOf([created(), levels({ broken: 100, [ME]: "100" }), member(ME)], FRAME, ME)).toEqual(
+      nobody,
+    );
+    expect(adminsOf(undefined, FRAME, ME)).toEqual(nobody);
   });
 });
 
@@ -325,6 +375,58 @@ describe("setFrameContact", () => {
     const writes = stubState(new Response("{}", { status: 500 }));
     await expect(setFrameContact(client, CONTROL_ROOM, "@rui:matrix.example.org", "Rui")).rejects.toThrow();
     expect(writes).toEqual([]);
+  });
+});
+
+describe("admin rights of a version 12 room", () => {
+  const realFetch = globalThis.fetch;
+  const RUI = "@rui:matrix.example.org";
+  const client = {
+    session: () => ({ homeserverUrl: "https://matrix.example.org/", accessToken: "token" }),
+    userId: () => ME,
+    setAccountData: async () => undefined,
+    getRoom: () => ({
+      leave: async () => {
+        left += 1;
+      },
+    }),
+  } as unknown as ClientLike;
+  let left = 0;
+  let writes: unknown[] = [];
+
+  beforeEach(() => {
+    left = 0;
+    writes = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "PUT") writes.push(JSON.parse(String(init.body)));
+      if (init?.method) return Response.json({});
+      if (url.endsWith("/state"))
+        return Response.json([
+          stateEvent("m.room.create", "", { room_version: "12", additional_creators: [ME] }),
+        ]);
+      return Response.json({ users: { [RUI]: 100 } });
+    }) as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  test("the server refuses a creator in the power levels, so none is written", async () => {
+    await promoteAdmin(client, CONTROL_ROOM, ME);
+    expect(writes).toEqual([]);
+  });
+
+  test("anyone else still gets the level", async () => {
+    await promoteAdmin(client, CONTROL_ROOM, "@bea:matrix.example.org");
+    expect(writes).toEqual([{ users: { [RUI]: 100, "@bea:matrix.example.org": 100 } }]);
+  });
+
+  test("the installer steps down by leaving the control room", async () => {
+    await stepDownAdmin(client, { frameUserId: FRAME, controlRoomId: CONTROL_ROOM });
+    expect(writes).toEqual([]);
+    expect(left).toBe(1);
   });
 });
 

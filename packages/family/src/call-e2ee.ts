@@ -4,9 +4,10 @@ import {
   RTCKeyDerivationAlgorithm,
   type RTCKeyProvider,
 } from "@livekit/react-native-webrtc";
-import type { BaseE2EEManager, Room, RoomOptions } from "livekit-client";
+import type { Room, RoomOptions } from "livekit-client";
 import { RoomEvent } from "livekit-client";
 import type { MediaSession } from "./call-keys";
+import { silenceUntilSealed } from "./call-seal";
 
 const RATCHET_SALT = "LKFrameEncryptionKey";
 const RATCHET_WINDOW_SIZE = 10;
@@ -56,12 +57,16 @@ class MediaKeyProvider {
 export type MediaEncryption = {
   roomOptions: RoomOptions;
   sessionFor: (room: Room) => MediaSession;
+  protect: (room: Room, onUnsealed: () => void) => () => void;
   dispose: () => void;
 };
 
+const cryptorsOf = (manager: RNE2EEManager): RNE2EEManager["frameCryptors"] =>
+  Reflect.get(manager, "frameCryptors");
+
 export const createMediaEncryption = (): MediaEncryption => {
   const keyProvider = new MediaKeyProvider();
-  const e2eeManager: BaseE2EEManager = new RNE2EEManager(keyProvider as unknown as RNKeyProvider, false);
+  const e2eeManager = new RNE2EEManager(keyProvider as unknown as RNKeyProvider, false);
 
   return {
     roomOptions: { e2ee: { e2eeManager } },
@@ -76,8 +81,19 @@ export const createMediaEncryption = (): MediaEncryption => {
         };
       },
       applyKey: (identity, key, index) => keyProvider.setKey(identity, key, index),
-      encryptOutgoing: () => room.setE2EEEnabled(true),
+      encryptOutgoing: async () => {
+        await room.setE2EEEnabled(true);
+        if (!room.isE2EEEnabled || !room.localParticipant.isE2EEEnabled) throw new Error("e2ee not enabled");
+      },
     }),
+    protect: (room, onUnsealed) => {
+      void room.setE2EEEnabled(true).catch(onUnsealed);
+      return silenceUntilSealed(
+        room.localParticipant,
+        ({ isEncrypted, trackSid }) => isEncrypted && cryptorsOf(e2eeManager).has(trackSid),
+        onUnsealed,
+      );
+    },
     dispose: () => {
       void keyProvider.dispose().catch((error) => console.log(`${LOG} key provider dispose failed`, error));
     },

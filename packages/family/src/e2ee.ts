@@ -2,10 +2,10 @@ import type {
   BackupState,
   ClientLike,
   CrossSigningResetAuthType,
-  EncryptionLike,
   IdentityResetHandleLike,
   RecoveryState,
 } from "@unomed/react-native-matrix-sdk";
+import { asRecord, innerOf, stringOrNull, tagOf } from "./profile";
 
 export type SecurityState = "ready" | "showKey" | "enterKey";
 
@@ -15,15 +15,27 @@ export type SecurityPrompt = Exclude<Security, { state: "ready" }>;
 
 export const SECURITY_READY: Security = { state: "ready" };
 
+const RECOVERY_UNKNOWN: RecoveryState = 0;
 const RECOVERY_ENABLED: RecoveryState = 1;
+const RECOVERY_DISABLED: RecoveryState = 2;
 const BACKUP_ENABLED: BackupState = 4;
 
-const SECURITY_DONE_KEY = "kazimo.securityDone";
-const SECURITY_DONE_VALUE = "1";
+const RECOVERY_DRAFT_KEY = "kazimo.recoveryDraft";
 const BACKUP_VERSION_PATH = "/_matrix/client/v3/room_keys/version";
 const NOT_FOUND = 404;
 const GROUPS_PER_ROW = 4;
 const APPROVAL_GRACE_MS = 4000;
+
+const SECRET_STORAGE_ERROR = "SecretStorage";
+const WRONG_KEY_SIGNS = [
+  "provided string contained",
+  "The decoded secret storage key has an invalid prefix",
+  "The parity byte of the secret storage key",
+  "The Base58 decoded key has an invalid length",
+  "The MAC check for the secret storage key failed",
+  "The info about the secret key could not have been found",
+  "The backup decryption key does not match",
+] as const;
 
 const silentProgress = { onUpdate: () => undefined };
 
@@ -37,8 +49,45 @@ const secureStore = (): Promise<SecureStoreModule> => {
 };
 
 const keychainOptionsOf = (store: SecureStoreModule) => ({
-  keychainAccessible: store.AFTER_FIRST_UNLOCK,
+  keychainAccessible: store.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 });
+
+const NEVER_SHOWN = null;
+
+type RecoveryDraft = string | typeof NEVER_SHOWN;
+
+const recoveryDraftsOf = (raw: string | null): Map<string, RecoveryDraft> => {
+  if (raw === null) return new Map();
+  try {
+    const drafts = Object.entries(asRecord(JSON.parse(raw)) ?? {});
+    return new Map(drafts.map(([owner, recoveryKey]) => [owner, stringOrNull(recoveryKey)]));
+  } catch {
+    return new Map();
+  }
+};
+
+const readRecoveryDrafts = async (): Promise<Map<string, RecoveryDraft>> => {
+  const store = await secureStore();
+  return recoveryDraftsOf(await store.getItemAsync(RECOVERY_DRAFT_KEY, keychainOptionsOf(store)));
+};
+
+const saveRecoveryDrafts = async (drafts: Map<string, RecoveryDraft>): Promise<void> => {
+  const store = await secureStore();
+  const options = keychainOptionsOf(store);
+  if (drafts.size === 0) await store.deleteItemAsync(RECOVERY_DRAFT_KEY, options);
+  else await store.setItemAsync(RECOVERY_DRAFT_KEY, JSON.stringify(Object.fromEntries(drafts)), options);
+};
+
+const writeRecoveryDraft = async (owner: string, draft: RecoveryDraft): Promise<void> =>
+  saveRecoveryDrafts((await readRecoveryDrafts()).set(owner, draft));
+
+export const clearRecoveryDraft = async (owner: string): Promise<void> => {
+  const drafts = await readRecoveryDrafts();
+  if (drafts.delete(owner)) await saveRecoveryDrafts(drafts);
+};
+
+const keepUntilConfirmed = (owner: string, recoveryKey: string): Promise<void> =>
+  writeRecoveryDraft(owner, recoveryKey).catch(() => clearRecoveryDraft(owner));
 
 export const backupExistsOnServerRaw = async (homeserver: string, accessToken: string): Promise<boolean> => {
   const base = homeserver.replace(/\/+$/, "");
@@ -48,18 +97,48 @@ export const backupExistsOnServerRaw = async (homeserver: string, accessToken: s
   return response.status !== NOT_FOUND;
 };
 
+const showKey = (recoveryKey: string): Security => ({ state: "showKey", recoveryKey });
+
+const stillOpens = async (client: ClientLike, recoveryKey: string): Promise<UnlockOutcome> => {
+  const outcome = await recoverWith(client, recoveryKey);
+  if (outcome === "mismatch") await clearRecoveryDraft(client.userId());
+  return outcome;
+};
+
 export const assessSecurity = async (client: ClientLike): Promise<Security> => {
   const encryption = client.encryption();
   await encryption.waitForE2eeInitializationTasks();
-  if (encryption.recoveryState() === RECOVERY_ENABLED) return SECURITY_READY;
-  const holdsBackupKey = encryption.backupState() === BACKUP_ENABLED;
-  if (!holdsBackupKey && (await encryption.backupExistsOnServer())) return { state: "enterKey" };
-  return { state: "showKey", recoveryKey: await createRecoveryKey(encryption) };
+  const recovery = encryption.recoveryState();
+  const draft = (await readRecoveryDrafts()).get(client.userId());
+  if (recovery === RECOVERY_UNKNOWN) return draft ? showKey(draft) : SECURITY_READY;
+
+  const neverShown = draft === NEVER_SHOWN && (await encryption.isLastDevice());
+  if (recovery === RECOVERY_ENABLED) {
+    if (draft) return (await stillOpens(client, draft)) === "mismatch" ? SECURITY_READY : showKey(draft);
+    return neverShown ? showKey(await replaceUnseenKey(client)) : SECURITY_READY;
+  }
+
+  const ownsBackup =
+    encryption.backupState() === BACKUP_ENABLED && (recovery === RECOVERY_DISABLED || neverShown);
+  if (ownsBackup || !(await encryption.backupExistsOnServer()))
+    return showKey(await createRecoveryKey(client));
+  if (draft && (await stillOpens(client, draft)) === "unlocked") return showKey(draft);
+  return { state: "enterKey" };
 };
 
-const createRecoveryKey = async (encryption: EncryptionLike): Promise<string> => {
+const createRecoveryKey = async (client: ClientLike): Promise<string> => {
+  const encryption = client.encryption();
+  const owner = client.userId();
+  await writeRecoveryDraft(owner, NEVER_SHOWN);
   const recoveryKey = await encryption.enableRecovery(true, undefined, silentProgress);
-  await encryption.waitForBackupUploadSteadyState(silentProgress);
+  await keepUntilConfirmed(owner, recoveryKey);
+  await encryption.waitForBackupUploadSteadyState(silentProgress).catch(() => undefined);
+  return recoveryKey;
+};
+
+const replaceUnseenKey = async (client: ClientLike): Promise<string> => {
+  const recoveryKey = await client.encryption().resetRecoveryKey();
+  await keepUntilConfirmed(client.userId(), recoveryKey);
   return recoveryKey;
 };
 
@@ -134,25 +213,46 @@ export const resetEncryption = async (
       const approval = await approveReset(handle, url, browser);
       if (approval !== "approved") return { kind: approval };
     }
-    return { kind: "reset", recoveryKey: await createRecoveryKey(encryption) };
+    return { kind: "reset", recoveryKey: await createRecoveryKey(client) };
   } catch {
     return { kind: "failed" };
   }
 };
 
-export const isRecoveryEnabled = async (client: ClientLike): Promise<boolean> => {
-  const encryption = client.encryption();
-  await encryption.waitForE2eeInitializationTasks();
-  return encryption.recoveryState() === RECOVERY_ENABLED;
+export type UnlockFailure = "mismatch" | "unreachable";
+
+export type UnlockOutcome = "unlocked" | UnlockFailure;
+
+const unlockFailureOf = (error: unknown): UnlockFailure => {
+  const message = stringOrNull(innerOf(error)?.errorMessage) ?? "";
+  const wrongKey =
+    tagOf(error) === SECRET_STORAGE_ERROR && WRONG_KEY_SIGNS.some((sign) => message.includes(sign));
+  return wrongKey ? "mismatch" : "unreachable";
 };
 
-export const submitRecoveryKey = async (client: ClientLike, key: string): Promise<boolean> => {
+const recoverWith = async (client: ClientLike, recoveryKey: string): Promise<UnlockOutcome> => {
   try {
-    await client.encryption().recover(key.trim());
-    return true;
-  } catch {
-    return false;
+    await client.encryption().recover(recoveryKey);
+    return "unlocked";
+  } catch (error) {
+    return unlockFailureOf(error);
   }
+};
+
+const forgetUnseenKey = async (owner: string): Promise<void> => {
+  if ((await readRecoveryDrafts()).get(owner) === NEVER_SHOWN) await clearRecoveryDraft(owner);
+};
+
+export const submitRecoveryKey = async (client: ClientLike, key: string): Promise<UnlockOutcome> => {
+  const owner = client.userId();
+  try {
+    await forgetUnseenKey(owner);
+  } catch {
+    return "unreachable";
+  }
+  const outcome = await recoverWith(client, key.trim());
+  if (outcome === "unlocked") await clearRecoveryDraft(owner).catch(() => undefined);
+  return outcome;
 };
 
 export const recoveryKeyRows = (recoveryKey: string): string[] => {
@@ -162,20 +262,4 @@ export const recoveryKeyRows = (recoveryKey: string): string[] => {
     rows.push(groups.slice(start, start + GROUPS_PER_ROW).join(" "));
   }
   return rows;
-};
-
-export const isSecurityDone = async (): Promise<boolean> => {
-  const store = await secureStore();
-  const flag = await store.getItemAsync(SECURITY_DONE_KEY, keychainOptionsOf(store));
-  return flag === SECURITY_DONE_VALUE;
-};
-
-export const markSecurityDone = async (): Promise<void> => {
-  const store = await secureStore();
-  await store.setItemAsync(SECURITY_DONE_KEY, SECURITY_DONE_VALUE, keychainOptionsOf(store));
-};
-
-export const clearSecurityDone = async (): Promise<void> => {
-  const store = await secureStore();
-  await store.deleteItemAsync(SECURITY_DONE_KEY, keychainOptionsOf(store));
 };
