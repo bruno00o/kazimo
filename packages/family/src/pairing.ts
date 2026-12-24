@@ -1,4 +1,5 @@
 import {
+  isRoomId,
   normalizePairingCode,
   PAIRING_CODE_ALPHABET,
   PAIRING_CODE_LENGTH,
@@ -22,8 +23,6 @@ const QR_KIND = PAIRING_QR_KIND;
 const REQUEST_PREFIX = "kazimo-pair ";
 const PAIRED_PREFIX = "kazimo-paired ";
 const FAILED_MARKER = "kazimo-pair-failed";
-
-const ROOM_ID = /^![^\s:]+:[^\s:]+(?::[0-9]{1,5})?$/;
 
 const PAIRING_TIMEOUT_MS = 45_000;
 const JOIN_ATTEMPTS = 3;
@@ -76,7 +75,7 @@ export const parsePairingReply = (body: string): PairingReply => {
   if (trimmed === FAILED_MARKER || trimmed.startsWith(`${FAILED_MARKER} `)) return REPLY_FAILED;
   if (!trimmed.startsWith(PAIRED_PREFIX)) return REPLY_NONE;
   const controlRoomId = trimmed.slice(PAIRED_PREFIX.length).trim();
-  return ROOM_ID.test(controlRoomId) ? { kind: "paired", controlRoomId } : REPLY_NONE;
+  return isRoomId(controlRoomId) ? { kind: "paired", controlRoomId } : REPLY_NONE;
 };
 
 type ReplyWatch = { settled: Promise<string | null>; cancel: () => void };

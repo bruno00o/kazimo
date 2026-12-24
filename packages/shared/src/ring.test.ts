@@ -17,6 +17,8 @@ import {
 
 const deviceToken = "d".repeat(64);
 
+const serverlessRoomId = `!${"r".repeat(43)}`;
+
 const valid = {
   callee: { deviceTokens: [deviceToken] },
   caller: { name: "Vovo" },
@@ -27,6 +29,10 @@ const valid = {
 describe("parseRingRequest", () => {
   test("accepts a well formed ring", () => {
     expect(parseRingRequest(valid)).toEqual(valid);
+  });
+
+  test("accepts a version 12 room, whose id has no server", () => {
+    expect(parseRingRequest({ ...valid, roomId: serverlessRoomId })?.roomId).toBe(serverlessRoomId);
   });
 
   test("trims the caller name and keeps the device order", () => {
@@ -82,6 +88,10 @@ const pushed = {
 };
 
 describe("parseRingPushPayload", () => {
+  test("accepts a version 12 room, whose id has no server", () => {
+    expect(parseRingPushPayload({ ...pushed, roomId: serverlessRoomId })?.roomId).toBe(serverlessRoomId);
+  });
+
   test("accepts the payload the gateway sends", () => {
     expect(parseRingPushPayload(pushed)).toEqual(pushed);
   });

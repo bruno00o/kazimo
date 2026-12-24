@@ -1,4 +1,4 @@
-import { isRingDeviceToken } from "@kazimo/shared";
+import { isRingDeviceToken, isRoomId } from "@kazimo/shared";
 import type { RateLimiter } from "./limit";
 import { log } from "./log";
 import { type MessageDelivery, type MessagePusher, messagePayloadOf } from "./message";
@@ -7,10 +7,8 @@ export const NOTIFY_PATH = "/_matrix/push/v1/notify";
 export const MAX_NOTIFY_BODY_BYTES = 16_384;
 export const MAX_PUSHKEY_LENGTH = 512;
 export const MAX_APP_ID_LENGTH = 128;
-export const MAX_ROOM_ID_LENGTH = 255;
 export const MAX_EVENT_ID_LENGTH = 255;
 
-const ROOM_ID_PATTERN = /^![!-~]+:[!-~]+$/;
 const EVENT_ID_PATTERN = /^\$[!-~]+$/;
 
 export interface NotifyDevice {
@@ -36,9 +34,6 @@ export interface MatrixErrorResponse {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-const isRoomId = (value: unknown): value is string =>
-  typeof value === "string" && value.length <= MAX_ROOM_ID_LENGTH && ROOM_ID_PATTERN.test(value);
 
 const isEventId = (value: unknown): value is string =>
   typeof value === "string" && value.length <= MAX_EVENT_ID_LENGTH && EVENT_ID_PATTERN.test(value);

@@ -24,6 +24,7 @@ import {
 const FRAME = "@frame:matrix.example.org";
 const ME = "@ana:matrix.example.org";
 const CONTROL_ROOM = "!control:matrix.example.org";
+const SERVERLESS_CONTROL_ROOM = `!${"c".repeat(43)}`;
 
 const stateEvent = (type: string, stateKey: string, content: unknown, sender = FRAME) => ({
   type,
@@ -40,6 +41,11 @@ const marker = () => stateEvent("dev.kazimo.control", "", {});
 const contact = (userId: string, name: string) => stateEvent("dev.kazimo.contact", userId.slice(1), { name });
 
 describe("frameLinkOf", () => {
+  test("reads a frame whose control room id has no server", () => {
+    const link = { frameUserId: FRAME, controlRoomId: SERVERLESS_CONTROL_ROOM };
+    expect(frameLinkOf(JSON.stringify(link))).toEqual(link);
+  });
+
   test("reads a stored link", () => {
     expect(frameLinkOf(JSON.stringify({ frameUserId: FRAME, controlRoomId: CONTROL_ROOM }))).toEqual({
       frameUserId: FRAME,
@@ -127,6 +133,13 @@ describe("contactsOf", () => {
 });
 
 describe("frameLinkFromState", () => {
+  test("recognises a control room whose id has no server", () => {
+    expect(frameLinkFromState(SERVERLESS_CONTROL_ROOM, [created(), marker()], ME)).toEqual({
+      frameUserId: FRAME,
+      controlRoomId: SERVERLESS_CONTROL_ROOM,
+    });
+  });
+
   test("reads the frame from the room creator of a marked room", () => {
     expect(frameLinkFromState(CONTROL_ROOM, [created(), marker()], ME)).toEqual({
       frameUserId: FRAME,

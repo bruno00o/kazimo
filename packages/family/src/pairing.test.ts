@@ -4,6 +4,7 @@ import { isPairingCode, parsePairingQr, parsePairingReply } from "./pairing";
 
 const FRAME = "@frame:matrix.example.org";
 const CONTROL_ROOM = "!control:matrix.example.org";
+const SERVERLESS_CONTROL_ROOM = `!${"c".repeat(43)}`;
 
 const qr = (payload: Record<string, unknown>): string => JSON.stringify(payload);
 
@@ -80,6 +81,10 @@ describe("parsePairingReply", () => {
     expect(parsePairingReply(`kazimo-paired ${CONTROL_ROOM}`)).toEqual({
       kind: "paired",
       controlRoomId: CONTROL_ROOM,
+    });
+    expect(parsePairingReply(`kazimo-paired ${SERVERLESS_CONTROL_ROOM}`)).toEqual({
+      kind: "paired",
+      controlRoomId: SERVERLESS_CONTROL_ROOM,
     });
     expect(parsePairingReply(`  kazimo-paired ${CONTROL_ROOM}  `)).toEqual({
       kind: "paired",

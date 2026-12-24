@@ -1,13 +1,13 @@
+import { isRoomId } from "./room-id";
+
 export const RING_PATH = "/ring";
 export const RING_EVENT_TYPE = "dev.kazimo.ring";
 export const RING_PAYLOAD_VERSION = 1;
 export const RING_MAX_DEVICE_TOKENS = 8;
 export const RING_MAX_CALLER_NAME_LENGTH = 64;
-export const RING_MAX_ROOM_ID_LENGTH = 255;
 export const RING_MAX_CALL_ID_LENGTH = 64;
 
 const DEVICE_TOKEN_PATTERN = /^[0-9a-fA-F]{64,200}$/;
-const ROOM_ID_PATTERN = /^![!-~]+:[!-~]+$/;
 const CALL_ID_PATTERN = /^[0-9a-zA-Z-]{8,64}$/;
 
 export interface RingRequest {
@@ -51,9 +51,6 @@ export const ringTokenIsStale = (reason: string | null): boolean =>
 
 export const isRingDeviceToken = (value: unknown): value is string =>
   typeof value === "string" && DEVICE_TOKEN_PATTERN.test(value);
-
-const isRoomId = (value: unknown): value is string =>
-  typeof value === "string" && value.length <= RING_MAX_ROOM_ID_LENGTH && ROOM_ID_PATTERN.test(value);
 
 const isCallId = (value: unknown): value is string =>
   typeof value === "string" && value.length <= RING_MAX_CALL_ID_LENGTH && CALL_ID_PATTERN.test(value);

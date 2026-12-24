@@ -109,7 +109,6 @@ export {
   RING_MAX_CALL_ID_LENGTH,
   RING_MAX_CALLER_NAME_LENGTH,
   RING_MAX_DEVICE_TOKENS,
-  RING_MAX_ROOM_ID_LENGTH,
   RING_PATH,
   RING_PAYLOAD_VERSION,
   RING_STALE_REASONS,
@@ -129,6 +128,7 @@ export {
   withoutRingTokens,
   withRingDevice,
 } from "./ring";
+export { isRoomId, ROOM_ID_MAX_LENGTH } from "./room-id";
 export {
   assignTints,
   fallbackTint,

@@ -55,6 +55,11 @@ describe("parseNotifyRequest", () => {
     });
   });
 
+  test("keeps a version 12 room, whose id has no server", () => {
+    const roomId = `!${"r".repeat(43)}`;
+    expect(parseNotifyRequest(notification({ room_id: roomId }))?.roomId).toBe(roomId);
+  });
+
   test("treats a notification without an event as a badge only update", () => {
     const parsed = parseNotifyRequest(notification({ event_id: undefined, room_id: undefined }));
     expect(parsed?.eventId).toBeNull();

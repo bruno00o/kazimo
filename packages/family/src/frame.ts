@@ -11,6 +11,7 @@ import {
   frameSettingsOf,
   frameSettingsWith,
   frameStatusOf,
+  isRoomId,
   SETTINGS_EVENT_TYPE,
   SETTINGS_STATE_KEY,
 } from "@kazimo/shared";
@@ -38,7 +39,6 @@ const FORGOTTEN_FRAME = "{}";
 const DIRECT_MEMBER_LIMIT = 2n;
 
 const USER_ID = /^@[^\s:]+:[^\s:]+(?::[0-9]{1,5})?$/;
-const ROOM_ID = /^![^\s:]+:[^\s:]+(?::[0-9]{1,5})?$/;
 
 let pendingSdk: Promise<Sdk> | null = null;
 
@@ -64,7 +64,7 @@ export const frameLinkOf = (raw: string | undefined): FrameLink | null => {
   if (!record) return null;
   const { frameUserId, controlRoomId } = record;
   if (typeof frameUserId !== "string" || typeof controlRoomId !== "string") return null;
-  if (!USER_ID.test(frameUserId) || !ROOM_ID.test(controlRoomId)) return null;
+  if (!USER_ID.test(frameUserId) || !isRoomId(controlRoomId)) return null;
   return { frameUserId, controlRoomId };
 };
 
@@ -91,7 +91,7 @@ export const contactsOf = (payload: unknown): FrameContact[] =>
     .sort((a, b) => a.name.localeCompare(b.name));
 
 export const frameLinkFromState = (roomId: string, payload: unknown, me: string): FrameLink | null => {
-  if (!ROOM_ID.test(roomId)) return null;
+  if (!isRoomId(roomId)) return null;
   const events = stateEventsOf(payload);
   const marked = events.some(
     (event) => event.type === CONTROL_EVENT_TYPE && event.stateKey === CONTROL_MARKER_STATE_KEY,
