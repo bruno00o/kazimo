@@ -1,7 +1,6 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import {
   type A2uiNode,
-  type Announcement,
   CAPTURE_SAMPLE_RATE,
   type DaemonToKiosk,
   type KioskToDaemon,
@@ -11,6 +10,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import kioskPage from "../../kiosk/index.html";
 import { Agent, type AgentReply, type ComposedScreen } from "./agent";
 import { speak, transcribe, withoutLeadingWakeWord } from "./ai";
+import { announcementText } from "./announcement";
 import { wavFromPcm16 } from "./audio";
 import { KioskBridge, type KioskBridgeApi } from "./bridge";
 import { type CaptureStore, createCaptureStore } from "./capture";
@@ -28,8 +28,9 @@ import {
 import { kioskConfigOf } from "./kiosk-config";
 import { type FrameLanguageApi, FrameLanguageService } from "./language";
 import { createListener, type Listener } from "./listen";
+import { createPageSeat } from "./page";
 import { Presence, type PresenceApi } from "./presence";
-import { ringPlacedCall } from "./ring";
+import { createCallRinger } from "./ring";
 import { currentWeather, imageSearchUrl } from "./tools";
 import { createVoiceTurn, type VoiceTurn } from "./turn";
 import { createVoiceState, type VoiceSignal, type VoiceState } from "./voice-state";
@@ -54,7 +55,6 @@ const BENCH_RESULTS_PATH = `${process.env.HOME}/.kazimo/bench/latest.json`;
 
 const log = (message: string) => console.log(`[kazimod] ${new Date().toISOString()} ${message}`);
 
-const ANNOUNCE_MAX_CHARS = 300;
 const WEATHER_REFRESH_MS = 20 * 60 * 1000;
 const NOISY_DEBOUNCE_MS = 20_000;
 const FAULT_REASON_MAX_CHARS = 500;
@@ -68,32 +68,6 @@ const NOISY_LINES: Record<string, string> = {
 
 const noisyLine = (lang: string) =>
   NOISY_LINES[lang.split("-")[0] ?? lang] ?? "It is too noisy, I cannot hear well.";
-
-function announcementText(lang: string, announcement: Announcement): string {
-  const body = announcement.body ? announcement.body.slice(0, ANNOUNCE_MAX_CHARS) : null;
-  const from = announcement.from;
-  const language = lang.split("-")[0];
-  if (announcement.kind === "photo") {
-    const base =
-      language === "pt"
-        ? `${from} enviou uma foto`
-        : language === "fr"
-          ? `${from} a envoyé une photo`
-          : language === "es"
-            ? `${from} ha enviado una foto`
-            : `${from} sent a photo`;
-    return body ? `${base}: ${body}` : `${base}.`;
-  }
-  const said =
-    language === "pt"
-      ? "escreveu"
-      : language === "fr"
-        ? "a écrit"
-        : language === "es"
-          ? "ha escrito"
-          : "wrote";
-  return `${from} ${said}: ${body ?? ""}`;
-}
 
 const journal = (entry: object) =>
   appendFile(A2UI_JOURNAL_PATH, `${JSON.stringify(entry)}\n`).catch((error) =>
@@ -135,8 +109,9 @@ function start(
 ) {
   const isDev = process.env.NODE_ENV !== "production";
   let latestWeather: WeatherSummary | null = null;
-  let sinkOwner = 0;
   let lastNoisy = 0;
+  const ringer = createCallRinger(config.ring, bridge);
+  const seat = createPageSeat(bridge, dial, ringer);
   const lang = () => frame.language.current();
   const kioskConfig = () => kioskConfigOf(config, frame.identity.current(), lang(), frame.enrollment.qr());
   const pushConfig = () => bridge.send({ type: "config", config: kioskConfig() });
@@ -347,8 +322,7 @@ function start(
     websocket: {
       open(ws) {
         log(`kiosk connected (${ws.data.id})`);
-        sinkOwner = ws.data.id;
-        bridge.setSink((message) => ws.send(JSON.stringify(message)));
+        seat.taken(ws.data.id, (message) => ws.send(JSON.stringify(message)));
         ws.data.voice = createVoiceState((signal) => showVoice(ws, signal), scheduleVoice);
         if (wakeModels) {
           ws.data.listener = createListener(
@@ -454,9 +428,10 @@ function start(
           ws.send(JSON.stringify({ type: "voice-stop-ack" } as DaemonToKiosk));
         } else if (msg.type === "call-state") {
           if (msg.active) ws.data.voice?.reset();
+          ringer.changed(msg);
           ws.data.turn.callChanged(msg.active);
         } else if (msg.type === "call-placed") {
-          void ringPlacedCall(config.ring, bridge, msg.roomId, crypto.randomUUID());
+          ringer.placed(msg.roomId);
         } else if (msg.type === "fault") log(`kiosk fault: ${msg.reason.slice(0, FAULT_REASON_MAX_CHARS)}`);
         else if (msg.type === "capture-start") {
           if (ws.data.listener) ws.data.listener.forceStart();
@@ -473,7 +448,7 @@ function start(
       close(ws) {
         log(`kiosk disconnected (${ws.data.id})`);
         ws.data.voice?.dispose();
-        if (sinkOwner === ws.data.id) bridge.setSink(null);
+        seat.left(ws.data.id);
       },
     },
   });

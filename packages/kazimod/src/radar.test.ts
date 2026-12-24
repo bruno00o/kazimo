@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
 import type { Presence } from "@kazimo/shared";
-import { Effect, Fiber, References } from "effect";
+import { Effect, Fiber, Logger } from "effect";
 import {
   encodeRadarFrame,
   presenceAfter,
@@ -244,8 +244,12 @@ async function watchLink(
   device: ReturnType<typeof fakeDevice>,
   done: (seen: Presence[]) => boolean,
   silenceLimitMs = 60_000,
+  journal: string[] = [],
 ) {
   const seen: Presence[] = [];
+  const collector = Logger.make<unknown, void>(({ message }) => {
+    journal.push(String(message));
+  });
   const fiber = Effect.runFork(
     radarLink({
       name: "fake",
@@ -254,7 +258,7 @@ async function watchLink(
       reconnectDelayMs: 1,
       silenceLimitMs,
       now: Date.now,
-    }).pipe(Effect.provideService(References.MinimumLogLevel, "None")),
+    }).pipe(Effect.provide(Logger.layer([collector]))),
   );
   const deadline = Date.now() + 2000;
   while (!done(seen) && Date.now() < deadline) await Bun.sleep(2);
@@ -281,6 +285,33 @@ describe("radarLink", () => {
     const seen = await watchLink(device, (presences) => presences.length >= 3, 20);
     expect(seen.slice(0, 3)).toEqual(["present", "unknown", "present"]);
     expect(device.opens()).toBeGreaterThanOrEqual(2);
+  });
+
+  test("the journal has one line per change, from the connection to the loss", async () => {
+    const journal: string[] = [];
+    const device = fakeDevice([
+      streamingPort(
+        [concat(OCCUPIED, MOTION_ACTIVE, ENERGY, OCCUPIED), concat(EMPTY, ENERGY, EMPTY)],
+        "unplug",
+      ),
+      new Error("ENOENT: no such file"),
+    ]);
+    await watchLink(device, () => device.opens() > 5, 60_000, journal);
+    expect(journal).toEqual([
+      "radar: connected on fake",
+      "radar: presence present",
+      "radar: presence absent",
+      "radar: presence unknown",
+      "radar: fake unavailable: ENXIO: device not configured",
+      "radar: fake unavailable: ENOENT: no such file",
+    ]);
+  });
+
+  test("a module that never says a word is reported once, and never as connected", async () => {
+    const journal: string[] = [];
+    const device = fakeDevice([streamingPort([], "quiet")]);
+    await watchLink(device, () => device.opens() > 4, 10, journal);
+    expect(journal).toEqual(["radar: fake unavailable: silent for 0s"]);
   });
 
   test("never reports presence from a port that only says hello", async () => {

@@ -210,7 +210,7 @@ export const radarLink = (options: RadarLinkOptions) => {
       if (next === presence) return Effect.void;
       presence = next;
       options.onPresence(next);
-      return Effect.logDebug(`radar: presence ${next}`);
+      return log(`presence ${next}`);
     });
 
   const session = Effect.gen(function* () {
@@ -224,22 +224,21 @@ export const radarLink = (options: RadarLinkOptions) => {
       yield* Effect.tryPromise({ try: () => port.write(query), catch: portFailure });
     }
 
-    lastFailure = null;
-    yield* log(`connected on ${options.name}`);
-
     const buffer = new Uint8Array(RADAR_READ_BUFFER_BYTES);
     let pending: Uint8Array = new Uint8Array(0);
     let idleReads = 0;
     let lastHeard = options.now();
+    let heard = false;
 
     yield* Effect.forever(
       Effect.gen(function* () {
         const bytesRead = yield* Effect.tryPromise({ try: () => port.read(buffer), catch: portFailure });
 
         if (bytesRead === 0) {
-          const silentFor = options.now() - lastHeard;
-          if (silentFor > options.silenceLimitMs) {
-            return yield* Effect.fail(portFailure(new Error(`silent for ${Math.round(silentFor / 1000)}s`)));
+          if (options.now() - lastHeard > options.silenceLimitMs) {
+            return yield* Effect.fail(
+              portFailure(new Error(`silent for ${Math.round(options.silenceLimitMs / 1000)}s`)),
+            );
           }
           idleReads += 1;
           if (idleReads < RADAR_IDLE_READS_BEFORE_PROBE) return;
@@ -255,6 +254,11 @@ export const radarLink = (options: RadarLinkOptions) => {
           yield* Effect.logDebug(`radar: skipped ${taken.rejected} corrupt frame starts`);
         for (const frame of taken.frames) {
           lastHeard = options.now();
+          if (!heard) {
+            heard = true;
+            lastFailure = null;
+            yield* log(`connected on ${options.name}`);
+          }
           const report = radarReportOf(frame);
           if (report === null) continue;
           if (report.t === "model" || report.t === "firmware") yield* log(`${report.t} ${report.value}`);

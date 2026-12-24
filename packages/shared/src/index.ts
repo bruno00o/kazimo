@@ -217,7 +217,7 @@ export interface PhotosResult {
 
 export interface Announcement {
   from: string;
-  kind: "text" | "photo";
+  kind: "text" | "photo" | "unshowable";
   body: string | null;
 }
 
@@ -259,7 +259,7 @@ export type KioskToDaemon =
   | { type: "playback-start" }
   | { type: "playback-end" }
   | { type: "voice-stopped" }
-  | { type: "call-state"; active: boolean }
+  | { type: "call-state"; active: boolean; answered?: boolean }
   | { type: "call-placed"; roomId: string }
   | { type: "fault"; reason: string }
   | { type: "activity"; activity: ActivitySummary }

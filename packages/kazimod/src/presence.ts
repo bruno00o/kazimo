@@ -34,9 +34,12 @@ export interface PresenceTracker extends PresenceApi {
   readonly nudge: () => void;
 }
 
+const log = (message: string) => console.log(`[kazimod] ${new Date().toISOString()} presence: ${message}`);
+
 export const createPresenceTracker = (
   clock: PresenceClock,
   holdMs: number = PRESENCE_NUDGE_HOLD_MS,
+  note: (message: string) => void = log,
 ): PresenceTracker => {
   const listeners = new Set<(presence: PresenceState) => void>();
   let radar: PresenceState = "unknown";
@@ -44,10 +47,11 @@ export const createPresenceTracker = (
   let cancelExpiry: (() => void) | null = null;
   let current: PresenceState = "unknown";
 
-  const publish = () => {
+  const publish = (dialReason: string | null) => {
     const next = effectivePresence(radar, nudgedUntil, clock.now());
     if (next === current) return;
     current = next;
+    if (dialReason !== null) note(`${next}, ${dialReason}`);
     for (const listener of listeners) listener(next);
   };
 
@@ -69,16 +73,16 @@ export const createPresenceTracker = (
       if (next === radar) return;
       radar = next;
       if (next === "absent") clearNudge();
-      publish();
+      publish(null);
     },
     nudge: () => {
       cancelExpiry?.();
       nudgedUntil = clock.now() + holdMs;
       cancelExpiry = clock.schedule(() => {
         cancelExpiry = null;
-        publish();
+        publish(`the dial was quiet for ${Math.round(holdMs / 1000)}s`);
       }, holdMs);
-      publish();
+      publish("the dial was touched");
     },
   };
 };

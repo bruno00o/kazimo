@@ -33,10 +33,11 @@ function manualClock() {
 
 function tracked() {
   const time = manualClock();
-  const tracker = createPresenceTracker(time.clock, HOLD_MS);
+  const journal: string[] = [];
+  const tracker = createPresenceTracker(time.clock, HOLD_MS, (message) => journal.push(message));
   const seen: Presence[] = [];
   tracker.onChange((presence) => seen.push(presence));
-  return { ...time, tracker, seen };
+  return { ...time, tracker, seen, journal };
 }
 
 describe("nudgesPresence", () => {
@@ -126,9 +127,26 @@ describe("createPresenceTracker", () => {
     expect(seen).toEqual(["present", "unknown"]);
   });
 
+  test("the journal names the dial when it makes or ends the presence, once each", () => {
+    const { tracker, journal, advance } = tracked();
+    tracker.setRadar("absent");
+    tracker.nudge();
+    tracker.nudge();
+    advance(HOLD_MS);
+    expect(journal).toEqual(["present, the dial was touched", "absent, the dial was quiet for 1s"]);
+  });
+
+  test("the journal leaves the radar's own changes to the radar", () => {
+    const { tracker, journal, advance } = tracked();
+    tracker.setRadar("present");
+    tracker.nudge();
+    advance(HOLD_MS);
+    tracker.setRadar("absent");
+    expect(journal).toEqual([]);
+  });
+
   test("stops notifying a listener that unsubscribed", () => {
-    const time = manualClock();
-    const tracker = createPresenceTracker(time.clock, HOLD_MS);
+    const { tracker } = tracked();
     const seen: Presence[] = [];
     const stop = tracker.onChange((presence) => seen.push(presence));
     tracker.setRadar("present");
