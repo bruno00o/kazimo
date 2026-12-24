@@ -33,8 +33,12 @@ mkdir -p "$PROFILE"
   --noerrdialogs \
   --no-first-run \
   --disable-session-crashed-bubble \
+  --enable-logging=stderr \
   --autoplay-policy=no-user-gesture-required \
   --use-fake-ui-for-media-stream \
+  --disable-accelerated-video-decode \
+  --disable-accelerated-video-encode \
+  --disable-accelerated-mjpeg-decode \
   --user-data-dir="$PROFILE" \
   "$URL" &
 BROWSER_PID=$!
