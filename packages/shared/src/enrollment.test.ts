@@ -169,7 +169,7 @@ describe("sealed enrollment", () => {
 
   test("tampered envelopes are refused", () => {
     const { envelope } = sealEnrollment(QR, PAYLOAD);
-    const flipped = `${envelope.ct.slice(0, -2)}${envelope.ct.endsWith("AA") ? "AB" : "AA"}`;
+    const flipped = `${envelope.ct.startsWith("A") ? "B" : "A"}${envelope.ct.slice(1)}`;
     expect(openEnrollment(keyPair, secret, DEVICE_ID, { ...envelope, ct: flipped }).ok).toBe(false);
     expect(enrollEnvelopeOf({ enc: 1, ct: "x" })).toBeNull();
   });
